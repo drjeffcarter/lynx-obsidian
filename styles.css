@@ -880,7 +880,7 @@ body.is-translucent:not(.is-fullscreen) {
 }
 
 .lynx-props .metadata-container .metadata-property-key-input {
-  color: var(--lynx-property-color);
+  color: var(--text-faint); /* as the icons beside them */
   font-size: var(--font-ui-small);
   padding-inline-start: 4px; /* names start where the tags' do */
 }

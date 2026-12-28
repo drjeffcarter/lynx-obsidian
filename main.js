@@ -110,7 +110,6 @@ const SORT_OPTIONS = {
   'title-desc': 'Title (Z–A)',
 };
 
-
 // ======================================================================
 // Small helpers
 // ======================================================================
@@ -1647,7 +1646,7 @@ class LynxView extends ItemView {
     this.properties = null;        // PropertyIndex, only while the setting is on
     this.needFullIndex = true;     // full rescan on next refresh (startup, folder changes)
     this.indexChanges = new Set(); // note paths to re-index on next refresh
-    this.pendingTagKey = null;     // a just-renamed tag or property the index hasn't caught up with yet
+    this.pendingKey = null;        // a just-renamed tag or property the index hasn't caught up with yet
   }
 
   get s() { return this.plugin.settings; }
@@ -1858,10 +1857,10 @@ class LynxView extends ItemView {
       (sel?.type === 'folder' && s.showFolders && !this.plugin.isHidden(sel.path) &&
         this.app.vault.getAbstractFileByPath(sel.path) instanceof TFolder) ||
       (sel?.type === 'tag' && s.showNavTags && !this.isTagHidden(sel.key) &&
-        (this.index.tagMap.has(sel.key) || sel.key === this.pendingTagKey)) ||
+        (this.index.tagMap.has(sel.key) || sel.key === this.pendingKey)) ||
       (sel?.type === 'untagged' && this.showsUntagged()) ||
       (sel?.type === 'property' && !this.isPropertyHidden(sel.key) &&
-        (this.properties?.tagMap.has(sel.key) || sel.key === this.pendingTagKey)) ||
+        (this.properties?.tagMap.has(sel.key) || sel.key === this.pendingKey)) ||
       (sel?.type === 'tagged' && s.showNavTags) ||
       (sel?.type === 'propertied' && this.shownProperties().length > 0);
     if (ok) return;
@@ -2532,8 +2531,8 @@ class LynxView extends ItemView {
 
   /** Keep a just-renamed tag or property selected while the index catches up. */
   holdSelection(key) {
-    this.pendingTagKey = key;
-    window.setTimeout(() => { if (this.pendingTagKey === key) this.pendingTagKey = null; }, 5000);
+    this.pendingKey = key;
+    window.setTimeout(() => { if (this.pendingKey === key) this.pendingKey = null; }, 5000);
   }
 
   promptRenameTag(node) {
