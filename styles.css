@@ -10,8 +10,8 @@
 
 /* Desktop: themes pad every sidebar pane. Lynx's rows bring their own spacing,
    so it stays edge to edge whatever selector a theme uses. */
-body:not(.is-mobile) .lynx-view.view-content {
-  padding: 0 !important;
+body:not(.is-mobile) .lynx-view.lynx-view.lynx-view.lynx-view.view-content {
+  padding: 0;
 }
 
 /* One strength for every divider, mixed from the text color: the theme's
@@ -770,7 +770,7 @@ body.is-translucent:not(.is-fullscreen) {
 }
 
 /* Tags & Properties: Subtle. Obsidian's own block, pared down to a quiet line each
-   (icon and value). Its heading goes, so a block left collapsed has to stay open. */
+   (icon and value), without its heading. */
 .lynx-props .workspace-leaf-content[data-type="markdown"] .metadata-container {
   --metadata-gap: 0;
   --metadata-divider-width: 0;
@@ -794,20 +794,25 @@ body.is-translucent:not(.is-fullscreen) {
 
 /* Themes box, pad and shift this block. Subtle goes without: the variables above
    cover themes that set those, and these rules the ones that style the boxes
-   directly. !important only where themes use it. */
+   directly. */
 .lynx-props .workspace-leaf-content[data-type="markdown"] .metadata-container,
-.lynx-props .workspace-leaf-content[data-type="markdown"] .metadata-container :is(.metadata-content, .metadata-properties) {
-  padding: 0 !important;
+.lynx-props .workspace-leaf-content[data-type="markdown"] .metadata-container .metadata-properties {
+  padding: 0;
   border: 0;
   border-radius: 0;
   background: none;
   box-shadow: none;
 }
 
-.lynx-props .workspace-leaf-content[data-type="markdown"] .metadata-container :is(.metadata-content, .metadata-properties) {
-  width: auto !important;
+.lynx-props .workspace-leaf-content[data-type="markdown"] .metadata-container .metadata-properties {
+  width: auto;
   margin: 0;
-  transform: none !important;
+  transform: none;
+}
+
+/* No box of its own, so nothing a theme does to pad, size or shift it applies */
+.lynx-props .workspace-leaf-content[data-type="markdown"] .metadata-container .metadata-content {
+  display: contents;
 }
 
 .lynx-props .workspace-leaf-content[data-type="markdown"] .metadata-container :is(.metadata-property, .metadata-property-key) {
@@ -844,16 +849,9 @@ body.is-translucent:not(.is-fullscreen) {
   inset-inline: 0; /* phones don't shift it */
 }
 
-.lynx-props .metadata-container .metadata-properties-heading {
+/* A block folded in Obsidian keeps its heading, the way to open it again */
+.lynx-props .metadata-container:not(.is-collapsed) .metadata-properties-heading {
   display: none;
-}
-
-.lynx-props .metadata-container.is-collapsed .metadata-content {
-  display: block !important;
-}
-
-.lynx-props .metadata-container.is-collapsed .metadata-property {
-  display: flex;
 }
 
 /* Folded until the count beside the links is clicked (see toggleProperties) */
@@ -918,7 +916,7 @@ body.is-translucent:not(.is-fullscreen) {
   flex-direction: column;
 }
 
-.lynx-props .workspace-leaf-content[data-type="markdown"].lynx-props-open .lynx-strip:has(~ .metadata-container) {
+.lynx-props .workspace-leaf-content[data-type="markdown"].lynx-props-open .show-properties .lynx-strip {
   margin-bottom: 16px; /* room for the line between them and the tags */
 }
 
@@ -944,18 +942,16 @@ body.is-translucent:not(.is-fullscreen) {
   grid-row: text;
 }
 
-/* With a pointer and properties folded, the two ways to add wait until it's over the
-   line. Faded rather than removed, so nothing moves. Unfolded, and on touch (no
-   hover), they're always shown, as is "Add tag" on a note with no tags. */
-body.lynx-props:not(.is-mobile) :is(.lynx-strip-add, .metadata-add-button) {
+/* With a pointer and properties folded, "+" waits until it's over the line. Faded
+   rather than removed, so nothing moves. Unfolded, and on touch (no hover), it's
+   always shown, as is "Add tag" on a note with no tags. */
+body.lynx-props:not(.is-mobile) .lynx-strip-add {
   opacity: 0;
 }
 
-body.lynx-props:not(.is-mobile) .lynx-strip:is(:hover, :has(~ .metadata-container:hover)) .lynx-strip-add,
-body.lynx-props:not(.is-mobile) :is(.metadata-container:hover, .lynx-strip:hover ~ .metadata-container) .metadata-add-button,
-body.lynx-props:not(.is-mobile) .metadata-add-button:focus-visible,
+body.lynx-props:not(.is-mobile) .lynx-strip:hover .lynx-strip-add,
 body.lynx-props:not(.is-mobile) .lynx-strip-add.is-untagged,
-body.lynx-props:not(.is-mobile) .lynx-props-open :is(.lynx-strip-add, .metadata-add-button) {
+body.lynx-props:not(.is-mobile) .lynx-props-open .lynx-strip-add {
   opacity: 1;
 }
 
@@ -1162,13 +1158,13 @@ body.lynx-hide-vault-switcher:not(.is-mobile) .workspace-split.mod-primary-split
 }
 
 /* Everything still scrolls. The pseudo-element rule covers engines without scrollbar-width. */
-body.lynx-hide-scrollbars,
-body.lynx-hide-scrollbars * {
-  scrollbar-width: none !important;
+body.lynx-hide-scrollbars.lynx-hide-scrollbars.lynx-hide-scrollbars,
+body.lynx-hide-scrollbars.lynx-hide-scrollbars.lynx-hide-scrollbars * {
+  scrollbar-width: none;
 }
 
-body.lynx-hide-scrollbars ::-webkit-scrollbar {
-  display: none !important;
+body.lynx-hide-scrollbars.lynx-hide-scrollbars.lynx-hide-scrollbars ::-webkit-scrollbar {
+  display: none;
 }
 
 /* Main area only; sidebar tabs stay. The padding keeps the note's header
@@ -1218,7 +1214,7 @@ body.lynx-hide-breadcrumb.lynx-hide-tab-bar.show-view-header:not(.is-mobile) .mo
 body.lynx-hide-breadcrumb:not(.is-mobile) .mod-root .workspace-leaf-content[data-type="markdown"] .view-header-title-container {
   display: flex;
   /* Some themes hide the whole container until the bar is hovered */
-  opacity: 1 !important;
+  opacity: 1;
 }
 
 body.lynx-hide-breadcrumb:not(.is-mobile) .mod-root .workspace-leaf-content[data-type="markdown"] .view-header-title-parent {
@@ -1234,8 +1230,7 @@ body.lynx-hide-breadcrumb:not(.is-mobile) .mod-root .workspace-leaf-content[data
 
 body.lynx-hide-breadcrumb:not(.is-mobile) .mod-root .workspace-leaf-content[data-type="markdown"].lynx-title-gone .view-header-title {
   visibility: visible;
-  /* Some themes fade the header's title out, with !important, until the bar is hovered */
-  opacity: 1 !important;
+  opacity: 1;
   color: var(--text-muted);
   transition: opacity 180ms ease;
 }

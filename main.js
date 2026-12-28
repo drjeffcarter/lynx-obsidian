@@ -1430,6 +1430,9 @@ class NoteStrips {
       .find((t) => t.getClientRects().length);
     const gone = !!header && !!title && title.getBoundingClientRect().bottom <= header.getBoundingClientRect().bottom;
     leaf.classList.toggle('lynx-title-gone', gone);
+    // Obsidian's class for a header that stays put. Themes that fade the title until
+    // the bar is hovered, with !important, leave such a header alone.
+    header?.classList.toggle('view-header-always-show', gone && !this.plugin.settings.breadcrumbVisible);
   }
 
   refreshView(view) {
@@ -1450,7 +1453,10 @@ class NoteStrips {
 
   detachAll() {
     this.syncBody(false); // empties the stylesheets too
-    for (const view of this.markdownViews()) this.detach(view);
+    for (const view of this.markdownViews()) {
+      this.detach(view);
+      view.containerEl.querySelector(':scope > .view-header')?.classList.remove('view-header-always-show');
+    }
   }
 
   /** Put the strip in place in both modes (they may have been re-rendered), then fill it if anything changed. */
