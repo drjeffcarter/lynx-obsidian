@@ -1253,44 +1253,71 @@ function outgoingLinks(app, file) {
   return [...found.values()];
 }
 
-/** Pick an existing tag, or type a new one. */
+/**
+ * The picker's rows for `nodes` (TagIndex nodes, in tree order): each nests under its closest
+ * ancestor that's also listed, and is named relative to it, so a tag shown alone has its full path.
+ */
+function tagRows(nodes) {
+  const depths = new Map(); // listed node -> depth
+  return nodes.map((node) => {
+    let above = node.parent;
+    while (above && !depths.has(above)) above = above.parent;
+    const depth = above ? depths.get(above) + 1 : 0;
+    depths.set(node, depth);
+    return { node, depth, label: above ? node.path.slice(above.path.length + 1) : node.path };
+  });
+}
+
+/** Pick an existing tag, shown as the sidebar shows them, or type a new one. */
 class TagPicker extends SuggestModal {
-  constructor(app, exclude, onPick) {
-    super(app);
+  constructor(plugin, exclude, onPick) {
+    super(plugin.app);
+    this.plugin = plugin;
     this.onPick = onPick;
     this.exclude = new Set(exclude.map((t) => t.toLowerCase()));
+    this.limit = 1000; // the default 100 would cut an alphabetical tree off partway
     this.setPlaceholder('Add a tag…');
     this.emptyStateText = 'Type a tag name';
-    const counts = app.metadataCache.getTags();
-    this.tags = Object.keys(counts)
-      .map((t) => t.slice(1))
-      .filter((t) => !this.exclude.has(t.toLowerCase()))
-      .sort((a, b) => counts[`#${b}`] - counts[`#${a}`] || collator.compare(a, b));
+
+    const index = new TagIndex(plugin.app, (p) => plugin.isHidden(p));
+    index.rebuild();
+    this.nodes = [];
+    const walk = (parent) => index.sortedChildren(parent).forEach((n) => { this.nodes.push(n); walk(n); });
+    walk(index.tagRoot);
   }
 
   getSuggestions(q) {
     const query = q.trim().replace(/^#/, '');
     const lower = query.toLowerCase();
-    const hits = this.tags.filter((t) => t.toLowerCase().includes(lower));
-    const exact = hits.some((t) => t.toLowerCase() === lower) || this.exclude.has(lower);
+    const { hiddenTags } = this.plugin.settings;
+    // Hidden tags stay out of sight unless typed in full.
+    const hits = this.nodes.filter((n) => n.key.includes(lower) && !this.exclude.has(n.key)
+      && (n.key === lower || !isHiddenTag(n.key, hiddenTags)));
+    const exact = hits.some((n) => n.key === lower);
+    // An exact match goes first, with its nested tags, so Enter picks it.
+    const first = (n) => Number(exact && isTagOrChild(n.key, lower));
+    const rows = tagRows(hits.sort((a, b) => first(b) - first(a))); // stable: the tree order holds
     // Offer the typed name as a new tag when it's valid and not already a tag.
-    if (query && !exact && !tagNameError(query)) hits.unshift({ create: query });
-    return hits;
+    if (query && !exact && !this.exclude.has(lower) && !tagNameError(query)) rows.unshift({ create: query });
+    return rows;
   }
 
   renderSuggestion(t, el) {
     el.addClass('lynx-tag-suggestion');
+    const icon = el.createSpan('lynx-tag-suggestion-icon');
     if (t.create) {
-      setIcon(el.createSpan('lynx-tag-suggestion-icon'), 'plus');
+      setIcon(icon, 'plus');
       el.createSpan({ text: `Create #${t.create}` });
     } else {
-      setIcon(el.createSpan('lynx-tag-suggestion-icon'), DEFAULT_TAG_ICON);
-      el.createSpan({ text: t });
+      el.style.setProperty('--lynx-depth', String(t.depth));
+      // Nested tags are always listed, so parents wear their open icon.
+      setIcon(icon, tagIcon(this.plugin.settings.tagIcons[t.node.key], t.node.children.size > 0, true));
+      el.createSpan({ text: t.label });
     }
   }
 
   onChooseSuggestion(t) {
-    this.onPick(t.create ?? t);
+    this.onPick(t.create ?? t.node.path);
   }
 }
 
@@ -1534,7 +1561,7 @@ class NoteStrips {
       add.createSpan({ text: 'Add tag' });
     }
     add.addEventListener('click', () => {
-      new TagPicker(this.app, fileTags(this.app, file), (t) => addTagTo(this.app, [file], t, true)).open();
+      new TagPicker(this.plugin, fileTags(this.app, file), (t) => addTagTo(this.app, [file], t, true)).open();
     });
   }
 

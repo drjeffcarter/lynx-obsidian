@@ -1100,6 +1100,15 @@ body:not(.is-mobile) .lynx-strip {
   gap: 8px;
 }
 
+/* Indented as the sidebar's tree is; its own variables stop at the sidebar */
+.suggestion-item.lynx-tag-suggestion {
+  padding-left: calc(var(--size-4-3) + var(--lynx-depth, 0) * 14px);
+}
+
+.is-mobile .suggestion-item.lynx-tag-suggestion {
+  padding-left: calc(var(--size-4-3) + var(--lynx-depth, 0) * 20px);
+}
+
 .lynx-tag-suggestion-icon {
   display: flex;
   color: var(--text-faint);

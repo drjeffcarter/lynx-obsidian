@@ -10,7 +10,7 @@ const vm = require('node:vm');
 class Stub {}
 const obsidian = {
   Platform: { isPhone: false },
-  getAllTags: () => [],
+  getAllTags: (cache) => (cache?.tags ?? []).map((t) => t.tag),
   getLinkpath: (s) => s,
   normalizePath: (s) => s,
   debounce: (fn) => fn,
@@ -22,11 +22,12 @@ const obsidian = {
 for (const name of ['Plugin', 'ItemView', 'PluginSettingTab', 'SuggestModal', 'Modal', 'Menu', 'TFile', 'TFolder', 'MarkdownView']) {
   obsidian[name] = class extends Stub {};
 }
+obsidian.SuggestModal.prototype.setPlaceholder = () => {};
 
 const NAMES = [
   'retag', 'isTagOrChild', 'rewriteInlineTags', 'rewriteFrontmatterTags', 'frontmatterTagList',
   'tagNameError', 'folderNameError', 'newFolderPath', 'parseQuery', 'searchNotes', 'snippetAround', 'isHiddenPath', 'LynxView',
-  'NoteStrips', 'TagIndex', 'PropertyIndex', 'propertyValues', 'renameKey', 'propertyCss', 'setProperty', 'addPropertyTo',
+  'NoteStrips', 'TagPicker', 'TagIndex', 'PropertyIndex', 'propertyValues', 'renameKey', 'propertyCss', 'setProperty', 'addPropertyTo',
 ];
 
 const file = path.join(__dirname, '..', 'main.js');
