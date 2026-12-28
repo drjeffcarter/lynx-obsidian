@@ -326,6 +326,20 @@ function frontmatterTagList(value) {
   return list.map((t) => String(t).replace(/^#/, ''));
 }
 
+/** Run `edit` on each note's frontmatter, keeping dates. Returns how many were written. */
+async function editFrontmatter(app, files, edit, failure) {
+  let done = 0;
+  for (const file of files) {
+    try {
+      await app.fileManager.processFrontMatter(file, edit, keepDates(file));
+      done++;
+    } catch (err) {
+      reportError(`${failure} ${file.basename}`, err);
+    }
+  }
+  return done;
+}
+
 /** Add a tag to notes (in frontmatter, keeping dates); one notice sums it up. */
 async function addTagTo(app, files, tagPath, quiet = false) {
   const key = tagPath.toLowerCase();
@@ -336,20 +350,52 @@ async function addTagTo(app, files, tagPath, quiet = false) {
     new Notice(notes.length === 1 ? `${notes[0].basename} already has #${tagPath}` : `All already have #${tagPath}`);
     return;
   }
-  let tagged = 0;
-  for (const file of todo) {
-    try {
-      await app.fileManager.processFrontMatter(file, (fm) => {
-        const tags = frontmatterTagList(fm.tags ?? fm.tag);
-        delete fm.tag;
-        fm.tags = [...tags, tagPath];
-      }, keepDates(file));
-      tagged++;
-    } catch (err) {
-      reportError(`Couldn't tag ${file.basename}`, err);
-    }
-  }
+  const tagged = await editFrontmatter(app, todo, (fm) => {
+    const tags = frontmatterTagList(fm.tags ?? fm.tag);
+    delete fm.tag;
+    fm.tags = [...tags, tagPath];
+  }, "Couldn't tag");
   if (tagged && !quiet) new Notice(`Tagged ${tagged === 1 && todo.length === 1 ? todo[0].basename : plural(tagged, 'note')} → #${tagPath}`);
+}
+
+/**
+ * A PropertyIndex value as one of its notes writes it: the tree holds display text, and a number
+ * should stay a number, a link a link. `inList` says whether that note has it in a list.
+ */
+function writtenValue(app, node) {
+  for (const path of node.files) {
+    const file = app.vault.getAbstractFileByPath(path);
+    const fm = file && app.metadataCache.getFileCache(file)?.frontmatter;
+    const value = fm?.[findKey(fm, node.parent.childKey)];
+    const raw = [value].flat().find((v) => propertyValues(v)[0]?.toLowerCase() === node.childKey);
+    if (raw !== undefined) return { raw, inList: Array.isArray(value) };
+  }
+  return null;
+}
+
+/**
+ * Set a property (a PropertyIndex node: a name, or one of its values) on notes, keeping dates;
+ * one notice sums it up.
+ */
+async function addPropertyTo(app, files, node) {
+  const isValue = node.key.includes('\n');
+  const name = isValue ? node.parent.name : node.name;
+  const notes = files.filter((f) => f.extension === 'md');
+  if (!notes.length) { new Notice('Only Markdown notes can have properties.'); return; }
+
+  const found = isValue ? writtenValue(app, node) : {};
+  if (!found) return;
+  const { raw } = found;
+  const isList = found.inList || app.metadataTypeManager?.getTypeInfo?.(name)?.expected?.type === 'multitext';
+
+  const label = isValue ? `${name}: ${node.name}` : name;
+  const todo = notes.filter((f) => setProperty(structuredClone(app.metadataCache.getFileCache(f)?.frontmatter ?? {}), name, raw, isList));
+  if (!todo.length) {
+    new Notice(notes.length === 1 ? `${notes[0].basename} already has ${label}` : `All already have ${label}`);
+    return;
+  }
+  const changed = await editFrontmatter(app, todo, (fm) => { setProperty(fm, name, raw, isList); }, `Couldn't set ${name} on`);
+  if (changed) new Notice(`Set ${label} on ${changed === 1 && todo.length === 1 ? todo[0].basename : plural(changed, 'note')}`);
 }
 
 /** Is this tag in the note's frontmatter (rather than only inline in the text)? */
@@ -561,17 +607,44 @@ function propertyIcon(app, name, custom) {
   return custom || app.metadataTypeManager?.getTypeInfo?.(name)?.expected?.icon || 'list';
 }
 
+/** The frontmatter key that names property `name`, whatever its case. */
+function findKey(fm, name) {
+  const lower = name.toLowerCase();
+  return Object.keys(fm).find((k) => k.toLowerCase() === lower);
+}
+
 /**
  * Rename a frontmatter key in place, keeping the order; `from` is lowercased. Returns whether it did:
  * not when the key is missing, or `to` already names another one, whose value would be lost.
  */
 function renameKey(fm, from, to) {
   const keys = Object.keys(fm);
-  const old = keys.find((k) => k.toLowerCase() === from);
+  const old = findKey(fm, from);
   if (old === undefined || keys.some((k) => k !== old && k.toLowerCase() === to.toLowerCase())) return false;
   const entries = Object.entries(fm);
   for (const k of keys) delete fm[k];
   for (const [k, v] of entries) fm[k === old ? to : k] = v;
+  return true;
+}
+
+/**
+ * Give frontmatter property `name` the value `raw`: added to a list, else replacing what's there.
+ * With no `raw`, only add the property, empty. Returns whether anything changed.
+ */
+function setProperty(fm, name, raw, isList) {
+  const key = findKey(fm, name);
+  if (raw === undefined) {
+    if (key !== undefined) return false;
+    fm[name] = isList ? [] : null;
+    return true;
+  }
+  const old = key === undefined ? null : fm[key];
+  const [wanted] = propertyValues(raw).map((v) => v.toLowerCase());
+  if (propertyValues(old).some((v) => v.toLowerCase() === wanted)) return false;
+  const list = Array.isArray(old) || isList;
+  // Nested YAML isn't a value Lynx shows, so don't write over it.
+  if (!list && old !== null && typeof old === 'object') return false;
+  fm[key ?? name] = list ? [...[old].flat().filter((v) => v !== null && v !== ''), raw] : raw;
   return true;
 }
 
@@ -1959,20 +2032,22 @@ class LynxView extends ItemView {
       for (const node of this.shownProperties()) {
         const values = this.properties.sortedChildren(node);
         const expanded = s.expandedProperties.includes(node.key);
-        this.navItem(el, {
+        const item = this.navItem(el, {
           depth: 1, label: node.name, icon: propertyIcon(this.app, node.name, s.propertyIcons[node.key]), hasChildren: values.length > 0, expanded,
           selected: sel?.type === 'property' && sel.key === node.key,
           onToggle: () => this.toggleExpanded('expandedProperties', node.key),
           onSelect: () => this.select({ type: 'property', key: node.key }),
           onMenu: (e) => this.propertyMenu(e, node),
         });
+        this.makeDropTarget(item, 'copy', (files) => addPropertyTo(this.app, files, node));
         if (!expanded) continue;
         for (const value of values) {
-          this.navItem(el, {
+          const row = this.navItem(el, {
             depth: 2, label: value.name, icon: 'dot', hasChildren: false,
             selected: sel?.type === 'property' && sel.key === value.key,
             onSelect: () => this.select({ type: 'property', key: value.key }),
           });
+          this.makeDropTarget(row, 'copy', (files) => addPropertyTo(this.app, files, value));
         }
       }
     };

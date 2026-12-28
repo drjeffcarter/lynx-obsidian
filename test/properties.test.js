@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TagIndex, PropertyIndex, propertyValues, renameKey, propertyCss, NoteStrips, LynxView, obsidian } = require('./load');
+const { TagIndex, PropertyIndex, propertyValues, renameKey, propertyCss, setProperty, addPropertyTo, NoteStrips, LynxView, obsidian } = require('./load');
 
 /** An index over notes given as {path: frontmatter}; editing `notes` and calling update re-reads them. */
 function indexOf(notes) {
@@ -100,4 +100,33 @@ test('unfolding properties holds for every note', () => {
   assert.deepEqual([show(a), show(b), show(bare)], [false, false, false]);
   strips.toggleProperties(bare);
   assert.deepEqual([show(a), show(b), show(bare)], [true, true, true]);
+});
+
+test('setProperty appends to lists, replaces single values and leaves what is there', () => {
+  const set = (fm, raw, isList) => [setProperty(fm, 'status', raw, isList), fm];
+  assert.deepEqual(set({}, 'done'), [true, { status: 'done' }]);
+  assert.deepEqual(set({}, 'done', true), [true, { status: ['done'] }]);
+  assert.deepEqual(set({ Status: 'draft' }, 'done'), [true, { Status: 'done' }]);
+  assert.deepEqual(set({ status: ['draft'] }, 'done'), [true, { status: ['draft', 'done'] }]);
+  assert.deepEqual(set({ status: 'draft' }, 'done', true), [true, { status: ['draft', 'done'] }]);
+  assert.deepEqual(set({ status: ['Done'] }, 'done'), [false, { status: ['Done'] }]);
+  assert.deepEqual(set({ status: { a: 1 } }, 'done'), [false, { status: { a: 1 } }]);
+  assert.deepEqual(set({}, undefined), [true, { status: null }]);
+  assert.deepEqual(set({ status: 'draft' }, undefined), [false, { status: 'draft' }]);
+});
+
+test('dropping notes on a value copies it as written, keeping dates', async () => {
+  const notes = { 'a.md': { rating: 5, by: ['[[People/Ann]]'] }, 'b.md': {} };
+  const file = (p) => Object.assign(new obsidian.TFile(), { path: p, basename: p, extension: 'md', stat: { mtime: 1, ctime: 1 } });
+  const dates = [];
+  const app = {
+    vault: { getAbstractFileByPath: file },
+    metadataCache: { getFileCache: (f) => ({ frontmatter: notes[f.path] }) },
+    fileManager: { processFrontMatter: async (f, fn, options) => { fn(notes[f.path]); dates.push(options.ctime); } },
+  };
+  const index = indexOf({ 'a.md': notes['a.md'] });
+  await addPropertyTo(app, [file('b.md')], index.tagMap.get('rating\n5'));
+  await addPropertyTo(app, [file('b.md')], index.tagMap.get('by\nann'));
+  assert.deepEqual(notes['b.md'], { rating: 5, by: ['[[People/Ann]]'] });
+  assert.deepEqual(dates, [1, 1]);
 });

@@ -58,7 +58,7 @@ Organize your notes right from the sidebar.
 - **Nest** a tag by dragging it onto another.
 - **Iconize** any folder, tag or property.
 - **Delete** tags across notes.
-- **Drag** notes onto a folder to move them, onto a tag to tag them, or into the editor to link them.
+- **Drag** notes onto folders, tags or properties to quickly organize files and update frontmatter.
 
 ### Light and dark
 
