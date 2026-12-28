@@ -1886,8 +1886,7 @@ class LynxView extends ItemView {
   /** Select a folder, and open its folder note (`Name/Name.md`, .canvas or .base) if it has one. */
   selectFolder(folder, evt) {
     this.select({ type: 'folder', path: folder.path });
-    // Not on phones: opening a note closes the drawer, hiding the folder's list.
-    if (Platform.isPhone) return;
+    // On phones this closes the drawer; reopening it shows the folder's list.
     const note = ['md', 'canvas', 'base']
       .map((ext) => this.app.vault.getAbstractFileByPath(`${folder.path}/${folder.name}.${ext}`))
       .find((f) => f instanceof TFile);
