@@ -2949,17 +2949,34 @@ class LynxView extends ItemView {
     if (pane === 'list') this.queueRender();
   }
 
-  /** Swipe right on the note list to go back; the panes follow the finger. */
+  /**
+   * Swipe right on the note list to go back, by touch or with two fingers on a
+   * trackpad; the panes follow along.
+   */
   setupSwipeBack(list) {
-    let start = null; // {x, y, axis}
-    const reset = () => {
+    // How far back the folders and tags pane waits (see styles.css: fully aside
+    // in a translucent window).
+    let rest = 30;
+    const begin = () => {
+      rest = this.contentEl.closest('.is-translucent:not(.is-fullscreen) .mod-sidedock') ? 100 : 30;
+      this.contentEl.addClass('is-swiping');
+    };
+    const drag = (d) => {
+      list.style.transform = `translateX(${d}px)`;
+      this.navEl.style.transform = `translateX(${-rest + (rest * d) / (list.clientWidth || 1)}%)`;
+    };
+    const settle = (back) => {
       this.contentEl.removeClass('is-swiping');
       list.style.transform = '';
       this.navEl.style.transform = '';
-      start = null;
+      if (back) this.showPane('nav');
     };
+    const canSwipe = () => this.single && this.pane === 'list';
+    const farEnough = (d) => d > list.clientWidth * 0.3;
+
+    let start = null; // {x, y, axis}
     this.registerDomEvent(list, 'touchstart', (e) => {
-      if (e.touches.length !== 1 || !this.single || this.pane !== 'list') return;
+      if (e.touches.length !== 1 || !canSwipe()) return;
       start = { x: e.touches[0].clientX, y: e.touches[0].clientY, axis: null };
     }, { passive: true });
     this.registerDomEvent(list, 'touchmove', (e) => {
@@ -2969,20 +2986,52 @@ class LynxView extends ItemView {
       if (!start.axis) {
         if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
         start.axis = Math.abs(dx) > Math.abs(dy) && dx > 0 ? 'x' : 'y';
-        if (start.axis === 'x') this.contentEl.addClass('is-swiping');
+        if (start.axis === 'x') begin();
       }
-      if (start.axis !== 'x') return;
-      const d = Math.max(0, dx);
-      list.style.transform = `translateX(${d}px)`;
-      this.navEl.style.transform = `translateX(${-30 + (30 * d) / (list.clientWidth || 1)}%)`;
+      if (start.axis === 'x') drag(Math.max(0, dx));
     }, { passive: true });
+    const end = (back) => {
+      start = null;
+      settle(back);
+    };
     this.registerDomEvent(list, 'touchend', (e) => {
-      if (!start) return;
-      const swiped = start.axis === 'x' && e.changedTouches[0].clientX - start.x > list.clientWidth * 0.3;
-      reset();
-      if (swiped) this.showPane('nav');
+      if (start) end(start.axis === 'x' && farEnough(e.changedTouches[0].clientX - start.x));
     });
-    this.registerDomEvent(list, 'touchcancel', reset);
+    this.registerDomEvent(list, 'touchcancel', () => end(false));
+
+    // A trackpad swipe arrives as a stream of wheel events with no "fingers up",
+    // followed by momentum. So it goes back as soon as it is far enough, springs
+    // back if the stream stops short, and ignores the rest until a quiet moment.
+    let wheel = null; // {x, y, axis}; axis 'done' ignores the rest of the stream
+    let timer = 0;
+    const quiet = () => {
+      if (wheel?.axis === 'x') settle(false);
+      wheel = null;
+    };
+    this.registerDomEvent(list, 'wheel', (e) => {
+      if (e.ctrlKey || (!wheel && !canSwipe())) return; // ctrlKey: pinch to zoom
+      wheel ??= { x: 0, y: 0, axis: null };
+      this.contentEl.win.clearTimeout(timer);
+      timer = this.contentEl.win.setTimeout(quiet, 150);
+      if (wheel.axis === 'y') return;
+      if (wheel.axis === 'done') { e.preventDefault(); return; }
+      wheel.x -= e.deltaX; // fingers moving right scroll toward the left
+      wheel.y += Math.abs(e.deltaY);
+      if (!wheel.axis) {
+        if (Math.abs(wheel.x) < 10 && wheel.y < 10) return;
+        wheel.axis = wheel.x > wheel.y ? 'x' : 'y';
+        if (wheel.axis === 'y') return;
+        begin();
+      }
+      e.preventDefault();
+      const d = Math.max(0, wheel.x);
+      drag(d);
+      if (farEnough(d)) {
+        wheel.axis = 'done';
+        settle(true);
+      }
+    }, { passive: false });
+    this.register(() => this.contentEl.win.clearTimeout(timer));
   }
 }
 
