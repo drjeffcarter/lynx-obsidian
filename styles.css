@@ -112,8 +112,17 @@ body:not(.is-mobile) .mod-sidedock .lynx-view::before {
   color: var(--text-on-accent);
 }
 
-.lynx-nav-item.is-drop-target .lynx-nav-icon {
+.lynx-nav-item.is-drop-target .lynx-nav-icon,
+.lynx-nav-item.is-drop-target .lynx-nav-chevron {
   color: var(--text-on-accent);
+}
+
+.lynx-nav-item.is-drop-before {
+  box-shadow: inset 0 2px 0 0 var(--interactive-accent);
+}
+
+.lynx-nav-item.is-drop-after {
+  box-shadow: inset 0 -2px 0 0 var(--interactive-accent);
 }
 
 /* One fixed slot per item, holding its icon */
@@ -140,6 +149,28 @@ body:not(.is-mobile) .mod-sidedock .lynx-view::before {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.lynx-nav-chevron {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+}
+
+.lynx-nav-chevron svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.lynx-nav-empty {
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  cursor: default;
+  pointer-events: none;
 }
 
 /* Nested items while they slide open or closed (see animateToggle) */
@@ -355,19 +386,29 @@ body:not(.is-mobile) .lynx-list-header {
   color: var(--text-normal);
 }
 
-/* Compact density's pin mark, centered on the title like the tag icons */
-.lynx-row-title-pin {
+/* Compact density's pin and star marks, centered on the title like the tag icons */
+.lynx-row-title-pin,
+.lynx-row-title-star {
   margin-right: 4px;
   color: var(--text-accent);
 }
 
-.lynx-row-title-pin svg.svg-icon {
+.lynx-row-title-pin svg.svg-icon,
+.lynx-row-title-star svg.svg-icon {
   display: inline-block;
   width: var(--lynx-tag-icon);
   height: var(--lynx-tag-icon);
   vertical-align: middle;
   position: relative;
   top: -1px;
+}
+
+.lynx-row.is-drop-before .lynx-row-inner {
+  box-shadow: inset 0 2px 0 0 var(--interactive-accent);
+}
+
+.lynx-row.is-drop-after .lynx-row-inner {
+  box-shadow: inset 0 -2px 0 0 var(--interactive-accent);
 }
 
 .lynx-row-preview {
@@ -409,7 +450,8 @@ body:not(.is-mobile) .lynx-list-header {
   margin-right: 3px;
 }
 
-.lynx-row-tag.is-pin {
+.lynx-row-tag.is-pin,
+.lynx-row-tag.is-star {
   color: var(--text-accent);
 }
 

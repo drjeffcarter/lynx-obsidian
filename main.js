@@ -22,6 +22,9 @@ const FOLDER_ICON = 'folder';
 const DEFAULT_TAG_ICON = 'tag';
 const DRAG_MIME = 'application/x-lynx-path';
 const TAG_DRAG_MIME = 'application/x-lynx-tag';
+const FOLDER_DRAG_MIME = 'application/x-lynx-folder';
+const PIN_DRAG_MIME = 'application/x-lynx-pin';
+const MAX_RECENT = 5;
 const MIN_LIST_WIDTH = 200;   // narrower than nav + this, and the panes stack (one at a time)
 const MIN_NAV_WIDTH = 100;
 const MAX_PREVIEWS = 2000;    // preview texts kept in memory (~1 KB each)
@@ -51,6 +54,8 @@ const layoutOf = (s) => DENSITY[s.density] || DENSITY.comfortable;
 const DEFAULT_SETTINGS = {
   // Navigation
   showSearch: true,
+  showStarred: true,
+  showRecent: true,
   showFolders: true,
   showNavTags: true,
   showProperties: false,
@@ -73,15 +78,20 @@ const DEFAULT_SETTINGS = {
   navWidth: 180,
   tagIcons: {},          // lowercased tag path (no '#') -> icon id
   folderIcons: {},       // folder path -> icon id
+  folderOrder: {},       // parent folder path ('' for vault root) -> ordered child folder names
   propertyIcons: {},     // lowercased property name -> icon id
   expandedFolders: [],
   expandedTags: [],
   expandedProperties: [],
   propertiesExpanded: false, // the `properties` parent
   vaultCollapsed: false, // the vault-name parent at the top of the folder tree
+  starredCollapsed: false, // the Starred section in the left nav
+  recentCollapsed: false,  // the Recent section in the left nav
   hiddenFolders: [],     // folder paths Lynx ignores, subfolders included
   pinned: [],            // file paths kept at the top of any list they're in
-  selection: null,       // {type:'all'} | {type:'folder', path} | {type:'tag', key} | {type:'untagged'} | {type:'property', key} | {type:'tagged'} | {type:'propertied'}
+  starred: [],           // file paths starred in Lynx
+  recent: [],            // last MAX_RECENT file paths accessed in Obsidian (most recent first)
+  selection: null,       // {type:'all'|'starred'|'recent'|'untagged'|'tagged'|'propertied'} | {type:'folder', path} | {type:'tag'|'property', key}
 };
 
 // Interface setting -> class that hides that part while it's off (rules in styles.css)
@@ -219,6 +229,96 @@ function folderNameError(name) {
 /** Path of a new folder called `name` inside the folder at `parentPath` ('/' is the vault root). */
 function newFolderPath(parentPath, name) {
   return !parentPath || parentPath === '/' ? name : `${parentPath}/${name}`;
+}
+
+/** Key used in settings.folderOrder for a parent folder ('' for the vault root). */
+function folderParentKey(folder) {
+  return !folder || folder.isRoot?.() || folder.path === '/' ? '' : folder.path;
+}
+
+/** Split a vault path into [parentPath, name] (parentPath is '' for top-level items). */
+function splitParentAndName(path) {
+  const i = path.lastIndexOf('/');
+  return i < 0 ? ['', path] : [path.slice(0, i), path.slice(i + 1)];
+}
+
+/** Sort sibling folders by a saved custom name order, with unordered folders alphabetically after. */
+function sortFoldersWithOrder(folders, customOrder) {
+  const list = [...folders];
+  if (!Array.isArray(customOrder) || !customOrder.length) {
+    return list.sort((a, b) => collator.compare(a.name, b.name));
+  }
+  const rank = new Map(customOrder.map((name, i) => [name, i]));
+  return list.sort((a, b) => {
+    const ra = rank.get(a.name);
+    const rb = rank.get(b.name);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return collator.compare(a.name, b.name);
+  });
+}
+
+/** Return a new name order with `draggedName` placed immediately before or after `targetName`. */
+function reorderNames(names, draggedName, targetName, position = 'before') {
+  if (draggedName === targetName || !names.includes(draggedName) || !names.includes(targetName)) return [...names];
+  const next = names.filter((n) => n !== draggedName);
+  const idx = next.indexOf(targetName);
+  next.splice(position === 'after' ? idx + 1 : idx, 0, draggedName);
+  return next;
+}
+
+/** Keep folderOrder in sync when a folder is renamed or moved. Returns whether anything changed. */
+function remapFolderOrder(folderOrder, oldPath, newPath) {
+  let changed = false;
+  const moved = (p) => (p === oldPath || p.startsWith(`${oldPath}/`) ? newPath + p.slice(oldPath.length) : p);
+  for (const [k, order] of Object.entries(folderOrder)) {
+    const nextKey = moved(k);
+    if (nextKey === k) continue;
+    delete folderOrder[k];
+    folderOrder[nextKey] = order;
+    changed = true;
+  }
+  const [oldParent, oldName] = splitParentAndName(oldPath);
+  const [newParent, newName] = splitParentAndName(newPath);
+  const parentOrder = folderOrder[oldParent];
+  if (Array.isArray(parentOrder) && parentOrder.includes(oldName)) {
+    if (oldParent === newParent) {
+      folderOrder[oldParent] = parentOrder.map((n) => (n === oldName ? newName : n));
+    } else {
+      const remaining = parentOrder.filter((n) => n !== oldName);
+      if (remaining.length) folderOrder[oldParent] = remaining;
+      else delete folderOrder[oldParent];
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+/** Drop deleted folder keys and sibling entries from folderOrder. Returns whether anything changed. */
+function pruneFolderOrder(folderOrder, deletedPath) {
+  let changed = false;
+  for (const k of Object.keys(folderOrder)) {
+    if (k === deletedPath || k.startsWith(`${deletedPath}/`)) {
+      delete folderOrder[k];
+      changed = true;
+    }
+  }
+  const [parent, name] = splitParentAndName(deletedPath);
+  const parentOrder = folderOrder[parent];
+  if (Array.isArray(parentOrder) && parentOrder.includes(name)) {
+    const remaining = parentOrder.filter((n) => n !== name);
+    if (remaining.length) folderOrder[parent] = remaining;
+    else delete folderOrder[parent];
+    changed = true;
+  }
+  return changed;
+}
+
+/** Prepend a file path to a deduplicated recent-files list capped at `max`. */
+function recordRecent(list, path, max = MAX_RECENT) {
+  if (!path) return list.slice(0, max);
+  return [path, ...list.filter((p) => p !== path)].slice(0, max);
 }
 
 /** Parent folders read as open or stacked; the icon replaces a chevron. A custom icon always wins. */
@@ -712,9 +812,12 @@ function hasNativeDelete() {
   return requireApiVersion('1.16.0');
 }
 
-/** The list's order: pinned files first, both halves keeping the sort order. */
+/** The list's order: pinned files first (in their saved custom order), then unpinned in sort order. */
 function pinnedFirst(files, pinned) {
-  return [...files.filter((f) => pinned.has(f.path)), ...files.filter((f) => !pinned.has(f.path))];
+  const order = Array.isArray(pinned) ? pinned : [...pinned];
+  const rank = new Map(order.map((p, i) => [p, i]));
+  const top = files.filter((f) => rank.has(f.path)).sort((a, b) => rank.get(a.path) - rank.get(b.path));
+  return [...top, ...files.filter((f) => !rank.has(f.path))];
 }
 
 // ======================================================================
@@ -1782,7 +1885,7 @@ class LynxView extends ItemView {
     this.registerEvent(workspace.on('file-open', (f) => this.setActive(f ? f.path : null, true)));
   }
 
-  /** Keep the selection, expanded folders and folder icons pointing at renamed folders. */
+  /** Keep the selection, expanded folders, folder order and folder icons pointing at renamed folders. */
   onRename(file, oldPath) {
     const moved = (p) => (p === oldPath || p.startsWith(`${oldPath}/`) ? file.path + p.slice(oldPath.length) : p);
     const sel = this.s.selection;
@@ -1794,10 +1897,14 @@ class LynxView extends ItemView {
       this.plugin.saveSoon();
     }
     if (this.s.hiddenFolders.length) this.plugin.settingTab.update();
-    if (file instanceof TFolder && this.remapFolderIcons((p) => moved(p))) this.plugin.saveSoon();
+    if (file instanceof TFolder) {
+      let folderChanged = this.remapFolderIcons((p) => moved(p));
+      if (remapFolderOrder(this.s.folderOrder, oldPath, file.path)) folderChanged = true;
+      if (folderChanged) this.plugin.saveSoon();
+    }
   }
 
-  /** Forget pins and icons of what's deleted, so a new file or folder of the same name starts plain. */
+  /** Forget pins, folder order and icons of what's deleted, so a new file or folder of the same name starts plain. */
   onDelete(file) {
     const gone = (p) => p === file.path || p.startsWith(`${file.path}/`);
     if (this.s.pinned.some(gone)) {
@@ -1805,7 +1912,9 @@ class LynxView extends ItemView {
       this.plugin.saveSoon();
     }
     if (!(file instanceof TFolder)) return;
-    if (this.remapFolderIcons((p) => (gone(p) ? null : p))) this.plugin.saveSoon();
+    let folderChanged = this.remapFolderIcons((p) => (gone(p) ? null : p));
+    if (pruneFolderOrder(this.s.folderOrder, file.path)) folderChanged = true;
+    if (folderChanged) this.plugin.saveSoon();
   }
 
   /** Rekey folderIcons with `map` (null drops an entry). Returns whether anything changed. */
@@ -1859,6 +1968,8 @@ class LynxView extends ItemView {
     const s = this.s;
     const sel = s.selection;
     const ok =
+      (sel?.type === 'starred' && s.showStarred) ||
+      (sel?.type === 'recent' && s.showRecent) ||
       (sel?.type === 'all' && s.showFolders) ||
       (sel?.type === 'folder' && s.showFolders && !this.plugin.isHidden(sel.path) &&
         this.app.vault.getAbstractFileByPath(sel.path) instanceof TFolder) ||
@@ -1873,6 +1984,8 @@ class LynxView extends ItemView {
     const tag = s.showNavTags && this.shownTags()[0];
     s.selection =
       s.showFolders ? { type: 'all' } :
+      s.showStarred ? { type: 'starred' } :
+      s.showRecent ? { type: 'recent' } :
       tag ? { type: 'tag', key: tag.key } :
       this.showsUntagged() ? { type: 'untagged' } : null;
   }
@@ -1909,11 +2022,27 @@ class LynxView extends ItemView {
     return files;
   }
 
+  /** Existing, visible starred files in saved order. */
+  starredFiles() {
+    return this.filesAt(this.s.starred).filter((f) => this.isShown(f) && !this.plugin.isHidden(f.path));
+  }
+
+  /** Existing, visible recent files (most recently accessed first, up to MAX_RECENT). */
+  recentFiles() {
+    return this.filesAt(this.s.recent)
+      .filter((f) => this.isShown(f) && !this.plugin.isHidden(f.path))
+      .slice(0, MAX_RECENT);
+  }
+
   /** The current selection's files, sorted. */
   computeItems() {
     const sel = this.s.selection;
     let files = [];
-    if (sel?.type === 'all') {
+    if (sel?.type === 'starred') {
+      files = this.starredFiles();
+    } else if (sel?.type === 'recent') {
+      return this.recentFiles();
+    } else if (sel?.type === 'all') {
       // The vault parent: everything, subfolders included.
       files = this.app.vault.getFiles().filter((f) => this.isShown(f) && !this.plugin.isHidden(f.path));
     } else if (sel?.type === 'folder') {
@@ -1964,6 +2093,8 @@ class LynxView extends ItemView {
 
   selectionLabel() {
     const sel = this.s.selection;
+    if (sel?.type === 'starred') return 'Starred';
+    if (sel?.type === 'recent') return 'Recent';
     if (sel?.type === 'all') return this.app.vault.getName();
     if (sel?.type === 'folder') return this.app.vault.getAbstractFileByPath(sel.path)?.name ?? '';
     if (sel?.type === 'tag') return this.index.tagMap.get(sel.key)?.path ?? '';
@@ -1977,9 +2108,8 @@ class LynxView extends ItemView {
   // ---------------- left pane ----------------
 
   sortedFolders(folder) {
-    return folder.children
-      .filter((c) => c instanceof TFolder && !this.plugin.isHidden(c.path))
-      .sort((a, b) => collator.compare(a.name, b.name));
+    const subs = folder.children.filter((c) => c instanceof TFolder && !this.plugin.isHidden(c.path));
+    return sortFoldersWithOrder(subs, this.s.folderOrder[folderParentKey(folder)]);
   }
 
   renderNav() {
@@ -1988,6 +2118,24 @@ class LynxView extends ItemView {
     el.empty();
     const { s } = this;
     const sel = s.selection;
+
+    const renderNavNote = (file) => {
+      const icon = file.extension === 'md' ? 'file-text' : KIND_ICONS[fileKind(file.extension)];
+      this.navItem(el, {
+        depth: 1,
+        label: file.basename,
+        icon,
+        hasChildren: false,
+        selected: this.activePath === file.path,
+        onSelect: (e) => this.openFile(file, Keymap.isModEvent(e)),
+        onMenu: (e) => {
+          const pin = (menu) => this.addPinItem(menu, [file]);
+          const remove = (menu) => menu.addItem((i) => i.setTitle('Delete').setIcon('trash-2')
+            .setWarning(true).onClick(() => this.confirmDelete([file])));
+          this.showFileMenu(e, file, pin, hasNativeDelete() ? null : remove);
+        },
+      }).addClass('lynx-nav-note');
+    };
 
     const renderFolder = (folder, depth) => {
       const subs = this.sortedFolders(folder);
@@ -2001,6 +2149,7 @@ class LynxView extends ItemView {
         onMenu: (e) => this.folderMenu(e, folder),
       });
       this.makeDropTarget(item, 'move', (files) => this.moveFiles(files, folder));
+      this.makeFolderSortable(item, folder);
       if (expanded) subs.forEach((f) => renderFolder(f, depth + 1));
     };
 
@@ -2028,6 +2177,39 @@ class LynxView extends ItemView {
         onSelect: () => new SearchModal(this.plugin).open(),
       }));
     }
+    if (s.showStarred) {
+      sections.push(() => {
+        const files = this.starredFiles();
+        const expanded = !s.starredCollapsed;
+        const header = this.navItem(el, {
+          depth: 0, label: 'Starred', icon: 'star', hasChildren: true, expanded, chevron: true,
+          selected: sel?.type === 'starred',
+          onToggle: () => { s.starredCollapsed = !s.starredCollapsed; this.plugin.saveSoon(); this.renderNav(); },
+          onSelect: () => this.select({ type: 'starred' }),
+        });
+        this.makeDropTarget(header, 'copy', (dropped) => this.plugin.setStarred(dropped, true));
+        if (expanded) {
+          if (files.length) files.forEach((f) => renderNavNote(f));
+          else el.createDiv({ cls: 'lynx-nav-item lynx-nav-empty', text: 'No starred notes' }).style.setProperty('--lynx-depth', '1');
+        }
+      });
+    }
+    if (s.showRecent) {
+      sections.push(() => {
+        const files = this.recentFiles();
+        const expanded = !s.recentCollapsed;
+        this.navItem(el, {
+          depth: 0, label: 'Recent', icon: 'clock', hasChildren: true, expanded, chevron: true,
+          selected: sel?.type === 'recent',
+          onToggle: () => { s.recentCollapsed = !s.recentCollapsed; this.plugin.saveSoon(); this.renderNav(); },
+          onSelect: () => this.select({ type: 'recent' }),
+        });
+        if (expanded) {
+          if (files.length) files.forEach((f) => renderNavNote(f));
+          else el.createDiv({ cls: 'lynx-nav-item lynx-nav-empty', text: 'No recent notes' }).style.setProperty('--lynx-depth', '1');
+        }
+      });
+    }
     if (s.showFolders) {
       sections.push(() => {
         // The vault itself is a virtual parent of every folder; selecting it lists all notes.
@@ -2043,6 +2225,9 @@ class LynxView extends ItemView {
           onMenu: (e) => this.showFileMenu(e, root, (menu) => {
             addMenuItem(menu, 'New note', 'square-pen', () => this.createNote(root));
             addMenuItem(menu, 'New folder', 'folder-plus', () => this.promptNewFolder(root));
+            if (this.s.folderOrder['']?.length) {
+              addMenuItem(menu, 'Reset folder order', 'arrow-up-down', () => this.resetFolderOrder(root));
+            }
           }),
         });
         this.makeDropTarget(item, 'move', (files) => this.moveFiles(files, root));
@@ -2123,17 +2308,25 @@ class LynxView extends ItemView {
     if (o.selected) item.addClass('is-selected');
     item.style.setProperty('--lynx-depth', String(o.depth)); // indent: see .lynx-nav-item
 
-    // One icon slot for every item, so labels line up. Parents have no chevron:
-    // the icon itself says whether they're open (see folderIcon, tagIcon).
+    // One icon slot for every item, so labels line up. Parents have no chevron
+    // unless requested (Starred / Recent keep their section icon and show a right chevron).
     const slot = item.createSpan('lynx-nav-icon');
     if (o.icon) setIcon(slot, o.icon);
     item.createSpan({ cls: 'lynx-nav-label', text: o.label });
+    let chevronEl = null;
+    if (o.chevron) {
+      chevronEl = item.createSpan('lynx-nav-chevron');
+      setIcon(chevronEl, o.expanded ? 'chevron-down' : 'chevron-right');
+    }
 
     const toggle = () => this.animateToggle(item, o.onToggle);
     let iconClicked = false;
     item.addEventListener('click', (e) => {
-      // Clicking the icon toggles a parent; elsewhere selects.
-      iconClicked = o.hasChildren && e.clientX <= slot.getBoundingClientRect().right + 2;
+      // Clicking the icon or chevron toggles a parent; elsewhere selects.
+      iconClicked = o.hasChildren && (
+        e.clientX <= slot.getBoundingClientRect().right + 2 ||
+        (chevronEl && e.clientX >= chevronEl.getBoundingClientRect().left - 2)
+      );
       if (iconClicked) toggle();
       else o.onSelect(e);
     });
@@ -2205,6 +2398,7 @@ class LynxView extends ItemView {
       for (const f of files) await this.app.workspace.getLeaf('tab').openFile(f);
     });
     this.addPinItem(menu, files);
+    this.plugin.addStarMenuItem(menu, files);
     menu.addSeparator();
     if (!hasNativeDelete()) {
       menu.addItem((i) => i.setTitle(`Delete ${plural(files.length, 'file')}`).setIcon('trash-2').setWarning(true)
@@ -2234,6 +2428,16 @@ class LynxView extends ItemView {
       addMenuItem(menu, 'New folder', 'folder-plus', () => this.promptNewFolder(folder));
       addMenuItem(menu, 'Rename…', 'pencil', () => this.promptRenameFolder(folder));
       addMenuItem(menu, 'Icon…', 'image', () => this.pickIcon('folderIcons', folder.path));
+      const parent = folder.parent;
+      if (parent) {
+        const siblings = this.sortedFolders(parent);
+        const idx = siblings.findIndex((f) => f.path === folder.path);
+        if (idx > 0) addMenuItem(menu, 'Move up', 'arrow-up', () => this.moveFolderOrder(folder, -1));
+        if (idx >= 0 && idx < siblings.length - 1) addMenuItem(menu, 'Move down', 'arrow-down', () => this.moveFolderOrder(folder, 1));
+      }
+      if (this.s.folderOrder[folderParentKey(folder)]?.length) {
+        addMenuItem(menu, 'Reset folder order', 'arrow-up-down', () => this.resetFolderOrder(folder));
+      }
       addMenuItem(menu, 'Hide…', 'eye-off', () => this.confirmHideFolder(folder));
     });
   }
@@ -2653,6 +2857,79 @@ class LynxView extends ItemView {
     }).open();
   }
 
+  /** Folders drag above or below sibling folders to manually resort them. */
+  makeFolderSortable(item, folder) {
+    item.draggable = !Platform.isPhone;
+    const clearDrops = () => {
+      item.removeClass('is-drop-before');
+      item.removeClass('is-drop-after');
+    };
+    item.addEventListener('dragstart', (e) => {
+      this.draggedFolder = folder;
+      e.dataTransfer.setData(FOLDER_DRAG_MIME, folder.path);
+      e.dataTransfer.effectAllowed = 'move';
+      this.setDragBadge(e, folder.name);
+    });
+    item.addEventListener('dragend', () => {
+      this.draggedFolder = null;
+      for (const el of this.navEl.querySelectorAll('.is-drop-before, .is-drop-after')) {
+        el.removeClass('is-drop-before');
+        el.removeClass('is-drop-after');
+      }
+    });
+    const accepts = (e) => {
+      const dragged = this.draggedFolder;
+      return dragged && e.dataTransfer?.types.includes(FOLDER_DRAG_MIME)
+        && dragged.path !== folder.path
+        && dragged.parent?.path === folder.parent?.path;
+    };
+    item.addEventListener('dragover', (e) => {
+      if (!accepts(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = item.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+      item.toggleClass('is-drop-before', before);
+      item.toggleClass('is-drop-after', !before);
+    });
+    item.addEventListener('dragleave', clearDrops);
+    item.addEventListener('drop', (e) => {
+      clearDrops();
+      if (!accepts(e)) return;
+      e.preventDefault();
+      const parent = folder.parent;
+      if (!parent) return;
+      const rect = item.getBoundingClientRect();
+      const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      const names = this.sortedFolders(parent).map((f) => f.name);
+      this.s.folderOrder[folderParentKey(parent)] = reorderNames(names, this.draggedFolder.name, folder.name, position);
+      this.plugin.saveSoon();
+      this.renderNav();
+    });
+  }
+
+  /** Move a folder one slot up (-1) or down (+1) among its siblings. */
+  moveFolderOrder(folder, delta) {
+    const parent = folder.parent;
+    if (!parent) return;
+    const names = this.sortedFolders(parent).map((f) => f.name);
+    const idx = names.indexOf(folder.name);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= names.length) return;
+    names.splice(idx, 1);
+    names.splice(nextIdx, 0, folder.name);
+    this.s.folderOrder[folderParentKey(parent)] = names;
+    this.plugin.saveSoon();
+    this.renderNav();
+  }
+
+  /** Clear custom folder order under `parent` so its subfolders return to alphabetical order. */
+  resetFolderOrder(parent) {
+    delete this.s.folderOrder[folderParentKey(parent)];
+    this.plugin.saveSoon();
+    this.renderNav();
+  }
+
   // ---------------- note list ----------------
 
   applyGeometry() {
@@ -2671,8 +2948,9 @@ class LynxView extends ItemView {
 
   refreshList(force) {
     this.applyGeometry();
-    // Keyboard and range selection follow the order on screen (pins move rows).
-    this.items = pinnedFirst(this.computeItems(), new Set(this.s.pinned));
+    // Keyboard and range selection follow the order on screen (pins move rows, except in Recent).
+    const computed = this.computeItems();
+    this.items = this.s.selection?.type === 'recent' ? computed : pinnedFirst(computed, this.s.pinned);
     this.paths = this.items.map((f) => f.path);
     this.indexOf = new Map(this.paths.map((p, i) => [p, i]));
     for (const p of this.picked) if (!this.indexOf.has(p)) this.picked.delete(p);
@@ -2732,6 +3010,11 @@ class LynxView extends ItemView {
     const text = inner.createDiv('lynx-row-text');
     const title = text.createDiv({ cls: 'lynx-row-title', text: file.basename });
     const lay = layoutOf(s);
+    if (!lay.showTags && s.starred.includes(file.path)) {
+      const star = title.createSpan({ cls: 'lynx-row-title-star', attr: { 'aria-label': 'Starred' } });
+      setIcon(star, 'star');
+      title.prepend(star);
+    }
     if (!lay.showTags && s.pinned.includes(file.path)) {
       // No tags row to say "Pinned": mark the title instead.
       const pin = title.createSpan({ cls: 'lynx-row-title-pin', attr: { 'aria-label': 'Pinned' } });
@@ -2776,13 +3059,56 @@ class LynxView extends ItemView {
         this.showFileMenu(e, file, pin, hasNativeDelete() ? null : remove);
       }
     });
+    const clearRowDrops = () => {
+      row.removeClass('is-drop-before');
+      row.removeClass('is-drop-after');
+    };
     row.addEventListener('dragstart', (e) => {
       // Dragging a selected row carries the whole selection.
       const files = this.picked.has(file.path) ? this.pickedFiles() : [file];
       e.dataTransfer.setData(DRAG_MIME, JSON.stringify(files.map((f) => f.path)));
       e.dataTransfer.setData('text/plain', files.map((f) => this.app.fileManager.generateMarkdownLink(f, '')).join('\n'));
+      if (files.length === 1 && s.pinned.includes(file.path)) {
+        this.draggedPinned = file.path;
+        e.dataTransfer.setData(PIN_DRAG_MIME, file.path);
+      } else {
+        this.draggedPinned = null;
+      }
       e.dataTransfer.effectAllowed = 'copyMove';
       if (files.length > 1) this.setDragBadge(e, plural(files.length, 'file'));
+    });
+    row.addEventListener('dragend', () => {
+      this.draggedPinned = null;
+      for (const el of this.rendered.values()) {
+        el.removeClass('is-drop-before');
+        el.removeClass('is-drop-after');
+      }
+    });
+    const acceptsPinReorder = (e) => this.s.selection?.type !== 'recent'
+      && this.draggedPinned
+      && this.draggedPinned !== file.path
+      && e.dataTransfer?.types.includes(PIN_DRAG_MIME)
+      && s.pinned.includes(file.path);
+    row.addEventListener('dragover', (e) => {
+      if (!acceptsPinReorder(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = row.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+      row.toggleClass('is-drop-before', before);
+      row.toggleClass('is-drop-after', !before);
+    });
+    row.addEventListener('dragleave', clearRowDrops);
+    row.addEventListener('drop', (e) => {
+      clearRowDrops();
+      if (!acceptsPinReorder(e)) return;
+      e.preventDefault();
+      const rect = row.getBoundingClientRect();
+      const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      this.s.pinned = reorderNames(this.s.pinned, this.draggedPinned, file.path, position);
+      this.draggedPinned = null;
+      this.plugin.saveSoon();
+      this.refreshList(false);
     });
     return row;
   }
@@ -2842,6 +3168,11 @@ class LynxView extends ItemView {
       const span = el.createSpan('lynx-row-tag is-pin');
       setIcon(span.createSpan('lynx-row-tag-icon'), 'pin');
       span.createSpan({ text: 'Pinned' });
+    }
+    if (this.s.starred.includes(file.path)) {
+      const span = el.createSpan('lynx-row-tag is-star');
+      setIcon(span.createSpan('lynx-row-tag-icon'), 'star');
+      span.createSpan({ text: 'Starred' });
     }
     const tags = this.s.showNavTags
       ? fileTags(this.app, file).filter((t) => !this.isTagHidden(t)) : [];
@@ -2938,6 +3269,7 @@ class LynxView extends ItemView {
       this.picked.clear();
       this.anchor = this.cursor = path;
     }
+    if (this.navEl && (this.s.showStarred || this.s.showRecent)) this.renderNav();
     const i = path ? this.indexOf.get(path) ?? -1 : -1;
     if (scroll && i >= 0) this.ensureVisible(i); // re-renders
     else this.renderRows();
@@ -3163,6 +3495,8 @@ class LynxSettingTab extends PluginSettingTab {
         heading: 'Navigation',
         items: [
           toggle('Search', 'showSearch'),
+          toggle('Starred', 'showStarred'),
+          toggle('Recent', 'showRecent'),
           toggle('Folders', 'showFolders'),
           toggle('Tags', 'showNavTags'),
           toggle('Properties', 'showProperties'),
@@ -3266,6 +3600,14 @@ module.exports = class LynxPlugin extends Plugin {
     this.settingTab = new LynxSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
 
+    this.registerEvent(this.app.workspace.on('file-open', (file) => this.recordRecentFile(file)));
+    this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
+      if (file instanceof TFile) this.addStarMenuItem(menu, [file]);
+    }));
+    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => this.syncPathsOnRename(file, oldPath)));
+    this.registerEvent(this.app.vault.on('delete', (file) => this.syncPathsOnDelete(file)));
+    this.app.workspace.onLayoutReady(() => this.seedRecent());
+
     this.addCommand({ id: 'open', name: 'Open', callback: () => this.activate(true) });
     this.addCommand({ id: 'search', name: 'Search notes', callback: () => new SearchModal(this).open() });
     this.addCommand({
@@ -3278,6 +3620,103 @@ module.exports = class LynxPlugin extends Plugin {
         return true;
       },
     });
+    this.addCommand({
+      id: 'toggle-star',
+      name: 'Toggle star on active file',
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file) return false;
+        if (!checking) this.toggleStar(file);
+        return true;
+      },
+    });
+  }
+
+  /** Add "Star" / "Unstar" to any file context menu in Obsidian or Lynx. */
+  addStarMenuItem(menu, files) {
+    const paths = files.map((f) => f.path);
+    const star = paths.some((p) => !this.settings.starred.includes(p));
+    const count = files.length > 1 ? ` ${plural(files.length, 'file')}` : '';
+    const title = star ? `Star${count}` : `Unstar${count}`;
+    addMenuItem(menu, title, star ? 'star' : 'star-off', () => this.setStarred(files, star));
+  }
+
+  /** Star or unstar one or more files and refresh Lynx views. */
+  setStarred(files, star) {
+    const paths = files.map((f) => f.path);
+    const others = this.settings.starred.filter((p) => !paths.includes(p));
+    this.settings.starred = star ? [...others, ...paths] : others;
+    this.applySettings();
+  }
+
+  /** Toggle star status for a single file. */
+  toggleStar(file) {
+    const star = !this.settings.starred.includes(file.path);
+    this.setStarred([file], star);
+    new Notice(star ? `Starred “${file.basename}”` : `Unstarred “${file.basename}”`);
+  }
+
+  /** Seed Recent from Obsidian's last-opened files on first load if empty. */
+  seedRecent() {
+    if (this.settings.recent.length) return;
+    const active = this.app.workspace.getActiveFile();
+    const lastOpen = this.app.workspace.getLastOpenFiles?.() ?? [];
+    const candidates = [active?.path, ...lastOpen].filter(Boolean);
+    const seeded = [];
+    for (const p of candidates) {
+      if (seeded.length >= MAX_RECENT) break;
+      if (seeded.includes(p)) continue;
+      if (this.app.vault.getAbstractFileByPath(p) instanceof TFile) seeded.push(p);
+    }
+    if (!seeded.length) return;
+    this.settings.recent = seeded;
+    this.saveSoon();
+    this.refreshViewsNavAndRecent();
+  }
+
+  /** Record a file open in the last-5 Recent list. */
+  recordRecentFile(file) {
+    if (!(file instanceof TFile)) return;
+    const next = recordRecent(this.settings.recent, file.path, MAX_RECENT);
+    if (next.length === this.settings.recent.length && next.every((p, i) => p === this.settings.recent[i])) return;
+    this.settings.recent = next;
+    this.saveSoon();
+    this.refreshViewsNavAndRecent();
+  }
+
+  /** Redraw nav (and Recent list if active) across all open Lynx views. */
+  refreshViewsNavAndRecent() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      if (!(leaf.view instanceof LynxView) || !leaf.view.navEl) continue;
+      leaf.view.renderNav();
+      if (leaf.view.s.selection?.type === 'recent') leaf.view.refreshList(false);
+    }
+  }
+
+  /** Keep starred and recent paths pointing at renamed files/folders even when Lynx is closed. */
+  syncPathsOnRename(file, oldPath) {
+    const moved = (p) => (p === oldPath || p.startsWith(`${oldPath}/`) ? file.path + p.slice(oldPath.length) : p);
+    let changed = false;
+    for (const key of ['starred', 'recent']) {
+      if (this.settings[key].some((p) => moved(p) !== p)) {
+        this.settings[key] = this.settings[key].map(moved);
+        changed = true;
+      }
+    }
+    if (changed) this.saveSoon();
+  }
+
+  /** Drop deleted files from starred and recent even when Lynx is closed. */
+  syncPathsOnDelete(file) {
+    const gone = (p) => p === file.path || p.startsWith(`${file.path}/`);
+    let changed = false;
+    for (const key of ['starred', 'recent']) {
+      if (this.settings[key].some(gone)) {
+        this.settings[key] = this.settings[key].filter((p) => !gone(p));
+        changed = true;
+      }
+    }
+    if (changed) this.saveSoon();
   }
 
   /** Runs only when the user turns Lynx on, so a closed sidebar stays closed on later launches. */
