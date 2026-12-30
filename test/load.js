@@ -28,7 +28,7 @@ const NAMES = [
   'retag', 'isTagOrChild', 'rewriteInlineTags', 'rewriteFrontmatterTags', 'frontmatterTagList',
   'tagNameError', 'folderNameError', 'newFolderPath', 'parseQuery', 'searchNotes', 'snippetAround', 'isHiddenPath', 'LynxView',
   'NoteStrips', 'TagPicker', 'TagIndex', 'PropertyIndex', 'propertyValues', 'renameKey', 'propertyCss', 'setProperty', 'addPropertyTo',
-  'sortFoldersWithOrder', 'reorderNames', 'remapFolderOrder', 'pruneFolderOrder', 'recordRecent', 'pinnedFirst',
+  'sortFoldersWithOrder', 'reorderNames', 'remapFolderOrder', 'pruneFolderOrder', 'recordRecent', 'pinnedFirst', 'dedupeNestedTags',
 ];
 
 const file = path.join(__dirname, '..', 'main.js');

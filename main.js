@@ -24,6 +24,7 @@ const DRAG_MIME = 'application/x-lynx-path';
 const TAG_DRAG_MIME = 'application/x-lynx-tag';
 const FOLDER_DRAG_MIME = 'application/x-lynx-folder';
 const PIN_DRAG_MIME = 'application/x-lynx-pin';
+const STAR_DRAG_MIME = 'application/x-lynx-star';
 const MAX_RECENT = 5;
 const MIN_LIST_WIDTH = 200;   // narrower than nav + this, and the panes stack (one at a time)
 const MIN_NAV_WIDTH = 100;
@@ -319,6 +320,12 @@ function pruneFolderOrder(folderOrder, deletedPath) {
 function recordRecent(list, path, max = MAX_RECENT) {
   if (!path) return list.slice(0, max);
   return [path, ...list.filter((p) => p !== path)].slice(0, max);
+}
+
+/** Drop tag keys that are nested under another key in the same selection (e.g. keep 'work', drop 'work/2026'). */
+function dedupeNestedTags(keys) {
+  const unique = [...new Set(keys)];
+  return unique.filter((k) => !unique.some((other) => other !== k && k.startsWith(`${other}/`)));
 }
 
 /** Parent folders read as open or stacked; the icon replaces a chevron. A custom icon always wins. */
@@ -1583,7 +1590,7 @@ class NoteStrips {
     // so the add buttons hold their place.
     const open = this.subtle && editorPropsOpen;
     view.containerEl.classList.toggle('lynx-props-open', open);
-    const sig = JSON.stringify([file.path, data.tags, data.propCount, data.inCount, data.outCount, open,
+    const sig = JSON.stringify([file.path, data.starred, data.tags, data.propCount, data.inCount, data.outCount, open,
       tagIcons, editorTagsProps, editorLinks]);
     if (sig === st.sig) return;
     st.sig = sig;
@@ -1599,21 +1606,26 @@ class NoteStrips {
   }
 
   collect(file) {
-    const { hiddenTags, hiddenProperties } = this.plugin.settings;
+    const { hiddenTags, hiddenProperties, starred } = this.plugin.settings;
     const tags = fileTags(this.app, file).filter((t) => !isHiddenTag(t, hiddenTags));
     const propCount = visibleProperties(this.app, file, hiddenProperties).length;
     const out = outgoingLinks(this.app, file);
     // A note linked both ways is listed (and counted) once, under Linked Notes.
     const linked = new Set(out.map((l) => l.file?.path));
     const inPaths = incomingPaths(this.app.metadataCache.resolvedLinks, file.path).filter((p) => !linked.has(p));
-    return { tags, propCount, inPaths, out, inCount: inPaths.length, outCount: out.length };
+    return { starred: starred.includes(file.path), tags, propCount, inPaths, out, inCount: inPaths.length, outCount: out.length };
   }
 
-  fill(el, view, { tags, propCount, inCount, outCount }) {
+  fill(el, view, { starred, tags, propCount, inCount, outCount }) {
     el.empty();
     const { editorLinks } = this.plugin.settings;
     const { subtle } = this;
     const left = el.createDiv('lynx-strip-tags'); // kept when empty: it pushes the links right
+    if (starred) {
+      const star = left.createSpan({ cls: 'lynx-strip-star', attr: { 'aria-label': 'Starred (click to unstar)' } });
+      setIcon(star, 'star');
+      star.addEventListener('click', () => this.plugin.toggleStar(view.file));
+    }
     if (subtle) this.fillTags(left, view, tags);
     const links = editorLinks && (inCount || outCount);
     const right = (subtle || links) && el.createDiv('lynx-strip-links');
@@ -1745,7 +1757,10 @@ class LynxView extends ItemView {
     this.dirty = new Set();        // paths whose rows must be rebuilt
     this.previewCache = new Map(); // path -> {mtime, text}, least recently used first
     this.activePath = null;        // the open note
+    this.activeNavNote = null;     // { section: 'starred'|'recent', path } when a Starred/Recent note was clicked
     this.picked = new Set();       // multi-selection (paths); empty = just the open note
+    this.pickedTags = new Set();   // multi-selection of tag keys in the nav for bulk actions
+    this.tagAnchor = null;         // where shift-click tag ranges start
     this.anchor = null;            // where shift-click and shift-arrow ranges start
     this.cursor = null;            // the far end of a keyboard range
     this.raf = 0;
@@ -1991,6 +2006,10 @@ class LynxView extends ItemView {
   }
 
   select(sel) {
+    const hadNavNote = !!this.activeNavNote;
+    const hadPickedTags = this.pickedTags.size > 0;
+    this.activeNavNote = null;
+    this.pickedTags.clear();
     if (JSON.stringify(sel) !== JSON.stringify(this.s.selection)) {
       this.s.selection = sel;
       this.picked.clear();
@@ -1998,6 +2017,8 @@ class LynxView extends ItemView {
       this.listScroll.scrollTop = 0;
       this.renderNav();
       this.refreshList(true);
+    } else if (hadNavNote || hadPickedTags) {
+      this.renderNav();
     }
     this.showPane('list');
   }
@@ -2039,7 +2060,7 @@ class LynxView extends ItemView {
     const sel = this.s.selection;
     let files = [];
     if (sel?.type === 'starred') {
-      files = this.starredFiles();
+      return this.starredFiles();
     } else if (sel?.type === 'recent') {
       return this.recentFiles();
     } else if (sel?.type === 'all') {
@@ -2118,23 +2139,32 @@ class LynxView extends ItemView {
     el.empty();
     const { s } = this;
     const sel = s.selection;
+    const navNote = this.activeNavNote;
+    const visibleTagKeys = [];
 
-    const renderNavNote = (file) => {
+    const renderNavNote = (file, section) => {
       const icon = file.extension === 'md' ? 'file-text' : KIND_ICONS[fileKind(file.extension)];
-      this.navItem(el, {
+      const item = this.navItem(el, {
         depth: 1,
         label: file.basename,
         icon,
         hasChildren: false,
-        selected: this.activePath === file.path,
-        onSelect: (e) => this.openFile(file, Keymap.isModEvent(e)),
+        selected: navNote?.section === section && navNote.path === file.path,
+        onSelect: (e) => {
+          this.activeNavNote = { section, path: file.path };
+          this.pickedTags.clear();
+          this.renderNav();
+          this.openFile(file, Keymap.isModEvent(e));
+        },
         onMenu: (e) => {
           const pin = (menu) => this.addPinItem(menu, [file]);
           const remove = (menu) => menu.addItem((i) => i.setTitle('Delete').setIcon('trash-2')
             .setWarning(true).onClick(() => this.confirmDelete([file])));
           this.showFileMenu(e, file, pin, hasNativeDelete() ? null : remove);
         },
-      }).addClass('lynx-nav-note');
+      });
+      item.addClass('lynx-nav-note');
+      if (section === 'starred') this.makeStarredSortable(item, file);
     };
 
     const renderFolder = (folder, depth) => {
@@ -2143,7 +2173,7 @@ class LynxView extends ItemView {
       const item = this.navItem(el, {
         depth, label: folder.name, icon: folderIcon(s.folderIcons[folder.path], subs.length > 0, expanded),
         hasChildren: subs.length > 0, expanded,
-        selected: sel?.type === 'folder' && sel.path === folder.path,
+        selected: !navNote && !this.pickedTags.size && sel?.type === 'folder' && sel.path === folder.path,
         onToggle: () => this.toggleExpanded('expandedFolders', folder.path),
         onSelect: (e) => this.selectFolder(folder, e),
         onMenu: (e) => this.folderMenu(e, folder),
@@ -2154,15 +2184,19 @@ class LynxView extends ItemView {
     };
 
     const renderTag = (node, depth) => {
+      visibleTagKeys.push(node.key);
       const kids = this.shownTags(node);
       const expanded = s.expandedTags.includes(node.key);
+      const selected = !navNote && (this.pickedTags.size
+        ? this.pickedTags.has(node.key)
+        : sel?.type === 'tag' && sel.key === node.key);
       const item = this.navItem(el, {
         depth, label: node.name, icon: tagIcon(s.tagIcons[node.key], kids.length > 0, expanded),
         hasChildren: kids.length > 0, expanded,
-        selected: sel?.type === 'tag' && sel.key === node.key,
+        selected,
         onToggle: () => this.toggleExpanded('expandedTags', node.key),
-        onSelect: () => this.select({ type: 'tag', key: node.key }),
-        onMenu: (e) => this.tagMenu(e, node),
+        onSelect: (e) => this.onTagClick(node, e, visibleTagKeys),
+        onMenu: (e) => (this.pickedTags.size > 1 && this.pickedTags.has(node.key) ? this.tagsMenu(e) : this.tagMenu(e, node)),
       });
       this.makeDropTarget(item, 'copy', (files) => this.addTag(files, node.path));
       this.makeTagNestable(item, node);
@@ -2177,36 +2211,36 @@ class LynxView extends ItemView {
         onSelect: () => new SearchModal(this.plugin).open(),
       }));
     }
-    if (s.showStarred) {
+    if (s.showStarred || s.showRecent) {
       sections.push(() => {
-        const files = this.starredFiles();
-        const expanded = !s.starredCollapsed;
-        const header = this.navItem(el, {
-          depth: 0, label: 'Starred', icon: 'star', hasChildren: true, expanded, chevron: true,
-          selected: sel?.type === 'starred',
-          onToggle: () => { s.starredCollapsed = !s.starredCollapsed; this.plugin.saveSoon(); this.renderNav(); },
-          onSelect: () => this.select({ type: 'starred' }),
-        });
-        this.makeDropTarget(header, 'copy', (dropped) => this.plugin.setStarred(dropped, true));
-        if (expanded) {
-          if (files.length) files.forEach((f) => renderNavNote(f));
-          else el.createDiv({ cls: 'lynx-nav-item lynx-nav-empty', text: 'No starred notes' }).style.setProperty('--lynx-depth', '1');
+        if (s.showStarred) {
+          const files = this.starredFiles();
+          const expanded = !s.starredCollapsed;
+          const header = this.navItem(el, {
+            depth: 0, label: 'Starred', icon: 'star', hasChildren: true, expanded, chevron: true,
+            selected: !navNote && !this.pickedTags.size && sel?.type === 'starred',
+            onToggle: () => { s.starredCollapsed = !s.starredCollapsed; this.plugin.saveSoon(); this.renderNav(); },
+            onSelect: () => this.select({ type: 'starred' }),
+          });
+          this.makeDropTarget(header, 'copy', (dropped) => this.plugin.setStarred(dropped, true));
+          if (expanded) {
+            if (files.length) files.forEach((f) => renderNavNote(f, 'starred'));
+            else el.createDiv({ cls: 'lynx-nav-item lynx-nav-empty', text: 'No starred notes' }).style.setProperty('--lynx-depth', '1');
+          }
         }
-      });
-    }
-    if (s.showRecent) {
-      sections.push(() => {
-        const files = this.recentFiles();
-        const expanded = !s.recentCollapsed;
-        this.navItem(el, {
-          depth: 0, label: 'Recent', icon: 'clock', hasChildren: true, expanded, chevron: true,
-          selected: sel?.type === 'recent',
-          onToggle: () => { s.recentCollapsed = !s.recentCollapsed; this.plugin.saveSoon(); this.renderNav(); },
-          onSelect: () => this.select({ type: 'recent' }),
-        });
-        if (expanded) {
-          if (files.length) files.forEach((f) => renderNavNote(f));
-          else el.createDiv({ cls: 'lynx-nav-item lynx-nav-empty', text: 'No recent notes' }).style.setProperty('--lynx-depth', '1');
+        if (s.showRecent) {
+          const files = this.recentFiles();
+          const expanded = !s.recentCollapsed;
+          this.navItem(el, {
+            depth: 0, label: 'Recent', icon: 'clock', hasChildren: true, expanded, chevron: true,
+            selected: !navNote && !this.pickedTags.size && sel?.type === 'recent',
+            onToggle: () => { s.recentCollapsed = !s.recentCollapsed; this.plugin.saveSoon(); this.renderNav(); },
+            onSelect: () => this.select({ type: 'recent' }),
+          });
+          if (expanded) {
+            if (files.length) files.forEach((f) => renderNavNote(f, 'recent'));
+            else el.createDiv({ cls: 'lynx-nav-item lynx-nav-empty', text: 'No recent notes' }).style.setProperty('--lynx-depth', '1');
+          }
         }
       });
     }
@@ -2219,7 +2253,7 @@ class LynxView extends ItemView {
         const item = this.navItem(el, {
           depth: 0, label: this.app.vault.getName(), icon: folderIcon(null, subs.length > 0, expanded),
           hasChildren: subs.length > 0, expanded,
-          selected: sel?.type === 'all',
+          selected: !navNote && !this.pickedTags.size && sel?.type === 'all',
           onToggle: () => { s.vaultCollapsed = !s.vaultCollapsed; this.plugin.saveSoon(); this.renderNav(); },
           onSelect: () => this.select({ type: 'all' }),
           onMenu: (e) => this.showFileMenu(e, root, (menu) => {
@@ -2239,7 +2273,7 @@ class LynxView extends ItemView {
       if (this.showsUntagged()) {
         this.navItem(el, {
           depth, label: 'Untagged', icon: DEFAULT_TAG_ICON, hasChildren: false,
-          selected: sel?.type === 'untagged',
+          selected: !navNote && !this.pickedTags.size && sel?.type === 'untagged',
           onSelect: () => this.select({ type: 'untagged' }),
         }).addClass('lynx-nav-untagged');
       }
@@ -2250,7 +2284,7 @@ class LynxView extends ItemView {
         const expanded = s.expandedProperties.includes(node.key);
         const item = this.navItem(el, {
           depth: 1, label: node.name, icon: propertyIcon(this.app, node.name, s.propertyIcons[node.key]), hasChildren: values.length > 0, expanded,
-          selected: sel?.type === 'property' && sel.key === node.key,
+          selected: !navNote && !this.pickedTags.size && sel?.type === 'property' && sel.key === node.key,
           onToggle: () => this.toggleExpanded('expandedProperties', node.key),
           onSelect: () => this.select({ type: 'property', key: node.key }),
           onMenu: (e) => this.propertyMenu(e, node),
@@ -2260,7 +2294,7 @@ class LynxView extends ItemView {
         for (const value of values) {
           const row = this.navItem(el, {
             depth: 2, label: value.name, icon: 'dot', hasChildren: false,
-            selected: sel?.type === 'property' && sel.key === value.key,
+            selected: !navNote && !this.pickedTags.size && sel?.type === 'property' && sel.key === value.key,
             onSelect: () => this.select({ type: 'property', key: value.key }),
           });
           this.makeDropTarget(row, 'copy', (files) => addPropertyTo(this.app, files, value));
@@ -2277,7 +2311,7 @@ class LynxView extends ItemView {
           const expanded = s.expandedProperties.includes('tags');
           this.navItem(el, {
             depth: 0, label: 'Tags', icon: tagIcon(null, true, expanded), hasChildren: true, expanded,
-            selected: sel?.type === 'tagged',
+            selected: !navNote && !this.pickedTags.size && sel?.type === 'tagged',
             onToggle: () => this.toggleExpanded('expandedProperties', 'tags'),
             onSelect: () => this.select({ type: 'tagged' }),
           });
@@ -2292,7 +2326,7 @@ class LynxView extends ItemView {
         const expanded = s.propertiesExpanded;
         this.navItem(el, {
           depth: 0, label: 'Properties', icon: 'layout-list', hasChildren: true, expanded,
-          selected: sel?.type === 'propertied',
+          selected: !navNote && !this.pickedTags.size && sel?.type === 'propertied',
           onToggle: () => { s.propertiesExpanded = !s.propertiesExpanded; this.plugin.saveSoon(); this.renderNav(); },
           onSelect: () => this.select({ type: 'propertied' }),
         });
@@ -2450,6 +2484,42 @@ class LynxView extends ItemView {
     addMenuItem(menu, 'Hide…', 'eye-off', () => this.confirmHide(`#${node.path}`, 'this tag and the tags nested under it', 'hiddenTags', node.key));
     menu.addSeparator();
     menu.addItem((i) => i.setTitle('Delete…').setIcon('trash-2').setWarning(true).onClick(() => this.confirmDeleteTag(node)));
+    menu.showAtMouseEvent(e);
+  }
+
+  /** Click selects one tag; Cmd/Ctrl-click toggles multi-select; Shift-click selects a range of visible tags. */
+  onTagClick(node, e, visibleKeys) {
+    const sel = this.s.selection;
+    const anchor = this.tagAnchor ?? (sel?.type === 'tag' ? sel.key : null);
+    if (e.shiftKey && anchor && visibleKeys.includes(anchor)) {
+      this.activeNavNote = null;
+      this.pickedTags = new Set(rangeBetween(visibleKeys, anchor, node.key));
+      this.renderNav();
+      return;
+    }
+    if (Keymap.isModifier(e, 'Mod')) {
+      this.activeNavNote = null;
+      if (!this.pickedTags.size && sel?.type === 'tag' && visibleKeys.includes(sel.key)) {
+        this.pickedTags.add(sel.key);
+      }
+      if (this.pickedTags.has(node.key)) this.pickedTags.delete(node.key);
+      else this.pickedTags.add(node.key);
+      this.tagAnchor = node.key;
+      this.renderNav();
+      return;
+    }
+    this.tagAnchor = node.key;
+    this.select({ type: 'tag', key: node.key });
+  }
+
+  /** Context menu when multiple tags are selected in the tags list. */
+  tagsMenu(e) {
+    const keys = dedupeNestedTags([...this.pickedTags].filter((k) => this.index.tagMap.has(k)));
+    const nodes = keys.map((k) => this.index.tagMap.get(k)).filter(Boolean);
+    if (!nodes.length) return;
+    const menu = new Menu();
+    menu.addItem((i) => i.setTitle(`Delete ${plural(this.pickedTags.size, 'tag')}…`)
+      .setIcon('trash-2').setWarning(true).onClick(() => this.confirmDeleteTags(nodes)));
     menu.showAtMouseEvent(e);
   }
 
@@ -2614,6 +2684,66 @@ class LynxView extends ItemView {
     await this.plugin.applySettings();
 
     new Notice(`Deleted #${path} from ${summary}.`);
+  }
+
+  confirmDeleteTags(nodes) {
+    const paths = new Set();
+    for (const node of nodes) {
+      for (const p of this.index.pathsUnder(node)) paths.add(p);
+    }
+    new ConfirmModal(this.app, {
+      title: `Delete ${plural(nodes.length, 'tag')}?`,
+      text: `This removes ${plural(nodes.length, 'selected tag')} (and any nested tags) from ${plural(paths.size, 'note')}. The notes stay; where a tag is written in the text, the word stays and only the # goes.`,
+      action: 'Delete',
+      onConfirm: () => this.deleteTags(nodes),
+    }).open();
+  }
+
+  /** Remove multiple selected tags (and their nested tags) across every note that uses them. */
+  async deleteTags(nodes) {
+    const keys = dedupeNestedTags(nodes.map((n) => n.key));
+    const uniqueNodes = keys.map((k) => this.index.tagMap.get(k)).filter(Boolean);
+    const affected = new Set();
+    for (const node of uniqueNodes) {
+      for (const p of this.index.pathsUnder(node)) affected.add(p);
+    }
+    const map = (t) => {
+      for (const key of keys) {
+        const mapped = retag(t, key, '');
+        if (mapped !== null) return mapped;
+      }
+      return null;
+    };
+    const { metadataCache, vault, fileManager } = this.app;
+    let changed = 0;
+    let failed = 0;
+    for (const file of this.filesAt(affected)) {
+      if (file.extension !== 'md') continue;
+      const cache = metadataCache.getFileCache(file);
+      const dates = keepDates(file);
+      try {
+        if (cache?.tags?.some((t) => map(t.tag.slice(1)) !== null)) {
+          await vault.process(file, (text) => rewriteInlineTags(text, cache.tags, map), dates);
+        }
+        if (cache?.frontmatter && rewriteFrontmatterTags(structuredClone(cache.frontmatter), map)) {
+          await fileManager.processFrontMatter(file, (fm) => { rewriteFrontmatterTags(fm, map); }, dates);
+        }
+        changed++;
+      } catch (err) {
+        console.error(`Lynx: failed to update tags in ${file.path}`, err);
+        failed++;
+      }
+    }
+    const s = this.s;
+    const matchesAny = (k) => keys.some((key) => isTagOrChild(k, key));
+    for (const k of Object.keys(s.tagIcons)) if (matchesAny(k)) delete s.tagIcons[k];
+    s.expandedTags = s.expandedTags.filter((k) => !matchesAny(k));
+    s.hiddenTags = s.hiddenTags.filter((k) => !matchesAny(k));
+    if (s.selection?.type === 'tag' && matchesAny(s.selection.key)) s.selection = null;
+    this.pickedTags.clear();
+    await this.plugin.applySettings();
+    const summary = `${plural(changed, 'note')}${failed ? `; ${failed} failed (see console)` : ''}`;
+    new Notice(`Deleted ${plural(keys.length, 'tag')} from ${summary}.`);
   }
 
   confirmHideFolder(folder) {
@@ -2905,6 +3035,53 @@ class LynxView extends ItemView {
       this.s.folderOrder[folderParentKey(parent)] = reorderNames(names, this.draggedFolder.name, folder.name, position);
       this.plugin.saveSoon();
       this.renderNav();
+    });
+  }
+
+  /** Starred notes under the Starred section drag above or below each other to rearrange. */
+  makeStarredSortable(item, file) {
+    item.draggable = !Platform.isPhone;
+    const clearDrops = () => {
+      item.removeClass('is-drop-before');
+      item.removeClass('is-drop-after');
+    };
+    item.addEventListener('dragstart', (e) => {
+      this.draggedStarred = file.path;
+      e.dataTransfer.setData(STAR_DRAG_MIME, file.path);
+      e.dataTransfer.effectAllowed = 'move';
+      this.setDragBadge(e, file.basename);
+    });
+    item.addEventListener('dragend', () => {
+      this.draggedStarred = null;
+      for (const el of this.navEl.querySelectorAll('.is-drop-before, .is-drop-after')) {
+        el.removeClass('is-drop-before');
+        el.removeClass('is-drop-after');
+      }
+    });
+    const accepts = (e) => this.draggedStarred
+      && this.draggedStarred !== file.path
+      && e.dataTransfer?.types.includes(STAR_DRAG_MIME);
+    item.addEventListener('dragover', (e) => {
+      if (!accepts(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = item.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+      item.toggleClass('is-drop-before', before);
+      item.toggleClass('is-drop-after', !before);
+    });
+    item.addEventListener('dragleave', clearDrops);
+    item.addEventListener('drop', (e) => {
+      clearDrops();
+      if (!accepts(e)) return;
+      e.preventDefault();
+      const rect = item.getBoundingClientRect();
+      const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      this.s.starred = reorderNames(this.s.starred, this.draggedStarred, file.path, position);
+      this.draggedStarred = null;
+      this.plugin.saveSoon();
+      this.renderNav();
+      if (this.s.selection?.type === 'starred') this.refreshList(false);
     });
   }
 
@@ -3265,11 +3442,14 @@ class LynxView extends ItemView {
 
   setActive(path, scroll) {
     this.activePath = path;
+    if (this.activeNavNote && this.activeNavNote.path !== path) {
+      this.activeNavNote = null;
+      if (this.navEl) this.renderNav();
+    }
     if (path && !this.picked.has(path)) {
       this.picked.clear();
       this.anchor = this.cursor = path;
     }
-    if (this.navEl && (this.s.showStarred || this.s.showRecent)) this.renderNav();
     const i = path ? this.indexOf.get(path) ?? -1 : -1;
     if (scroll && i >= 0) this.ensureVisible(i); // re-renders
     else this.renderRows();

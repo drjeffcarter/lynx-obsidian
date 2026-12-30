@@ -213,6 +213,7 @@ body:not(.is-mobile) .lynx-nav-item {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  background: var(--background-primary);
 }
 
 .lynx-list-header {
@@ -1055,6 +1056,7 @@ body.lynx-props:not(.is-mobile) .lynx-props-open .lynx-strip-add {
   gap: 2px 13px;
 }
 
+.lynx-strip-star,
 .lynx-strip-tag,
 .lynx-strip-add,
 .lynx-strip-count {
@@ -1071,6 +1073,10 @@ body.lynx-props:not(.is-mobile) .lynx-props-open .lynx-strip-add {
   white-space: nowrap;
 }
 
+.lynx-strip-star {
+  color: var(--text-accent);
+}
+
 /* Icon box as tall as the text, so the icon centers on the name */
 .lynx-strip-tag-icon {
   display: flex;
@@ -1082,7 +1088,7 @@ body.lynx-props:not(.is-mobile) .lynx-props-open .lynx-strip-add {
   display: block;
 }
 
-.lynx-strip :is(.lynx-strip-tag, .lynx-strip-add, .lynx-strip-count) svg {
+.lynx-strip :is(.lynx-strip-star, .lynx-strip-tag, .lynx-strip-add, .lynx-strip-count) svg {
   width: 14px;
   height: 14px;
 }
@@ -1107,7 +1113,7 @@ body.lynx-props:not(.is-mobile) .lynx-props-open .lynx-strip-add {
 
 /* Not on touch, where :hover sticks to whatever appears under the last tap */
 @media (hover: hover) {
-  .lynx-strip :is(.lynx-strip-tag, .lynx-strip-add, .lynx-strip-count):hover {
+  .lynx-strip :is(.lynx-strip-star, .lynx-strip-tag, .lynx-strip-add, .lynx-strip-count):hover {
     color: var(--text-normal);
     background: var(--background-modifier-hover);
   }
@@ -1127,7 +1133,7 @@ body:not(.is-mobile) .lynx-strip {
   gap: 16px;
 }
 
-.is-mobile .lynx-strip :is(.lynx-strip-tag, .lynx-strip-add, .lynx-strip-count) svg {
+.is-mobile .lynx-strip :is(.lynx-strip-star, .lynx-strip-tag, .lynx-strip-add, .lynx-strip-count) svg {
   width: 16px;
   height: 16px;
 }

@@ -9,6 +9,7 @@ const {
   pruneFolderOrder,
   recordRecent,
   pinnedFirst,
+  dedupeNestedTags,
 } = require('./load');
 
 test('sortFoldersWithOrder falls back to alphabetical when no custom order exists', () => {
@@ -79,4 +80,11 @@ test('pinnedFirst keeps pinned notes at top in their custom dragged order', () =
 
   const reordered = pinnedFirst(files, reorderNames(['d.md', 'b.md'], 'b.md', 'd.md', 'before'));
   assert.deepEqual(reordered.map((f) => f.path), ['b.md', 'd.md', 'a.md', 'c.md']);
+});
+
+test('dedupeNestedTags drops child tags covered by a selected parent tag', () => {
+  assert.deepEqual(
+    dedupeNestedTags(['work', 'work/2026', 'work/2026/q1', 'workshop', 'personal']),
+    ['work', 'workshop', 'personal'],
+  );
 });
