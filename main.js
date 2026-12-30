@@ -35,11 +35,11 @@ const MAX_THUMBNAILS = 400;   // shrunken thumbnails kept in memory (~10 KB each
 // so the JS height math and the stylesheet can't drift apart.
 const G = Platform.isPhone
   ? {
-    pad: 13, compactPad: 9, gap: 5, border: 1, maxThumb: 84,
+    pad: 13, compactPad: 9, gap: 5, border: 1, maxThumb: 84, groupH: 36,
     titleSize: 15, titleLH: 20, previewSize: 13, previewLH: 18, tagsSize: 12, tagsH: 16, tagIcon: 13,
   }
   : {
-    pad: 12, compactPad: 7, gap: 3, border: 1, maxThumb: 72,
+    pad: 12, compactPad: 7, gap: 3, border: 1, maxThumb: 72, groupH: 32,
     titleSize: 13, titleLH: 18, previewSize: 12, previewLH: 17, tagsSize: 11, tagsH: 16, tagIcon: 12,
   };
 
@@ -65,6 +65,7 @@ const DEFAULT_SETTINGS = {
   // Notes list
   density: 'comfortable',
   sortOrder: 'modified-desc',
+  groupByDate: true,     // show Pinned and date-bucket headers in the notes list
   // Editor
   editorTagsProps: 'subtle', // see TAGS_PROPS_OPTIONS
   editorLinks: true,     // links count above the note title
@@ -825,6 +826,62 @@ function pinnedFirst(files, pinned) {
   const rank = new Map(order.map((p, i) => [p, i]));
   const top = files.filter((f) => rank.has(f.path)).sort((a, b) => rank.get(a.path) - rank.get(b.path));
   return [...top, ...files.filter((f) => !rank.has(f.path))];
+}
+
+/** Apple Notes / Bear style date bucket label for a millisecond timestamp. */
+function dateGroupLabel(timestamp, now = new Date()) {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const DAY = 86400000;
+  if (timestamp >= startOfToday) return 'Today';
+  if (timestamp >= startOfToday - DAY) return 'Yesterday';
+  if (timestamp >= startOfToday - 7 * DAY) return 'Previous 7 Days';
+  if (timestamp >= startOfToday - 30 * DAY) return 'Previous 30 Days';
+  const d = new Date(timestamp);
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleString(undefined, { month: 'long' });
+  return String(d.getFullYear());
+}
+
+/**
+ * Compute virtualized positions for the notes list, inserting Pinned and date group
+ * headers when enabled. Returns { entries, totalH, fileTops }.
+ */
+function buildListLayout(files, {
+  pinnedSet, groupByDate, sortOrder, selectionType, rowH, groupH, now = new Date(),
+}) {
+  const [field] = (sortOrder || 'modified-desc').split('-');
+  const isDateSort = field === 'modified' || field === 'created';
+  const stat = field === 'created' ? 'ctime' : 'mtime';
+  const allowHeaders = !!groupByDate && selectionType !== 'recent' && selectionType !== 'starred';
+  const hasPinned = allowHeaders && files.some((f) => pinnedSet.has(f.path));
+  const useDateHeaders = allowHeaders && isDateSort;
+  const usePinnedOnlyHeaders = allowHeaders && !isDateSort && hasPinned;
+
+  const entries = [];
+  const fileTops = [];
+  let y = 0;
+  let currentGroup = null;
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    let group = null;
+    if (useDateHeaders) {
+      group = pinnedSet.has(file.path) ? 'Pinned' : dateGroupLabel(file.stat?.[stat] ?? 0, now);
+    } else if (usePinnedOnlyHeaders) {
+      group = pinnedSet.has(file.path) ? 'Pinned' : 'Notes';
+    }
+    if (group && group !== currentGroup) {
+      // Mark the previous file row as the last row in its group so its bottom divider hides cleanly.
+      const prev = entries[entries.length - 1];
+      if (prev?.type === 'file') prev.lastInGroup = true;
+      entries.push({ type: 'header', id: `${entries.length}:${group}`, label: group, top: y, height: groupH });
+      y += groupH;
+      currentGroup = group;
+    }
+    entries.push({ type: 'file', file, fileIndex: i, top: y, height: rowH, lastInGroup: false });
+    fileTops.push(y);
+    y += rowH;
+  }
+  return { entries, totalH: y, fileTops };
 }
 
 // ======================================================================
@@ -1754,6 +1811,9 @@ class LynxView extends ItemView {
     this.paths = [];               // their paths, same order
     this.indexOf = new Map();      // path -> position in items
     this.rendered = new Map();     // path -> row element
+    this.renderedHeaders = new Map(); // header id -> group header element
+    this.layoutEntries = [];       // virtualized headers + file rows with top/height
+    this.fileTops = [];            // top px of each file row, parallel to items
     this.dirty = new Set();        // paths whose rows must be rebuilt
     this.previewCache = new Map(); // path -> {mtime, text}, least recently used first
     this.activePath = null;        // the open note
@@ -3114,6 +3174,7 @@ class LynxView extends ItemView {
     this.contentEl.toggleClass('lynx-compact', this.s.density === 'compact');
     const set = (name, value) => this.contentEl.style.setProperty(`--lynx-${name}`, value);
     set('row-h', `${this.geo.rowH}px`);
+    set('group-h', `${G.groupH}px`);
     set('thumb', `${this.geo.thumb}px`);
     set('title-lines', String(layoutOf(this.s).titleLines));
     set('preview-lines', String(Math.max(1, layoutOf(this.s).previewLines)));
@@ -3133,12 +3194,25 @@ class LynxView extends ItemView {
     for (const p of this.picked) if (!this.indexOf.has(p)) this.picked.delete(p);
     this.headerTitle.setText(this.selectionLabel());
 
+    const layout = buildListLayout(this.items, {
+      pinnedSet: new Set(this.s.pinned),
+      groupByDate: this.s.groupByDate,
+      sortOrder: this.s.sortOrder,
+      selectionType: this.s.selection?.type,
+      rowH: this.geo.rowH,
+      groupH: G.groupH,
+    });
+    this.layoutEntries = layout.entries;
+    this.fileTops = layout.fileTops;
+
     for (const [k, el] of this.rendered) {
       if (force || this.dirty.has(k) || !this.indexOf.has(k)) { el.remove(); this.rendered.delete(k); }
     }
+    for (const el of this.renderedHeaders.values()) el.remove();
+    this.renderedHeaders.clear();
     this.dirty.clear();
 
-    this.spacer.style.height = `${this.items.length * this.geo.rowH}px`;
+    this.spacer.style.height = `${layout.totalH}px`;
     this.emptyEl.setText(this.items.length ? '' : 'No notes');
     this.emptyEl.toggle(this.items.length === 0);
     this.renderRows();
@@ -3149,31 +3223,65 @@ class LynxView extends ItemView {
     this.raf = this.contentEl.win.requestAnimationFrame(() => { this.raf = 0; this.renderRows(); });
   }
 
-  /** Render only the rows in (or near) the viewport; everything else is removed. */
+  /** Render only the rows and group headers in (or near) the viewport; everything else is removed. */
   renderRows() {
     const top = this.listScroll.scrollTop;
     const view = this.listScroll.clientHeight || 800;
     const h = this.geo.rowH;
-    const start = Math.max(0, Math.floor(top / h) - 3);
-    const end = Math.min(this.items.length, Math.ceil((top + view) / h) + 3);
+    const minY = top - h * 3;
+    const maxY = top + view + h * 3;
+    const entries = this.layoutEntries;
 
-    const want = new Set(this.paths.slice(start, end));
+    // Binary search for the first entry whose bottom reaches minY.
+    let lo = 0;
+    let hi = entries.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (entries[mid].top + entries[mid].height < minY) lo = mid + 1;
+      else hi = mid;
+    }
+
+    const wantFiles = new Set();
+    const wantHeaders = new Set();
+    const visible = [];
+    for (let i = lo; i < entries.length && entries[i].top <= maxY; i++) {
+      const entry = entries[i];
+      visible.push(entry);
+      if (entry.type === 'file') wantFiles.add(entry.file.path);
+      else wantHeaders.add(entry.id);
+    }
+
     for (const [k, el] of this.rendered) {
-      if (!want.has(k)) { el.remove(); this.rendered.delete(k); }
+      if (!wantFiles.has(k)) { el.remove(); this.rendered.delete(k); }
+    }
+    for (const [k, el] of this.renderedHeaders) {
+      if (!wantHeaders.has(k)) { el.remove(); this.renderedHeaders.delete(k); }
     }
 
     const lit = this.highlighted();
-    for (let i = start; i < end; i++) {
-      const path = this.paths[i];
+    for (const entry of visible) {
+      if (entry.type === 'header') {
+        let el = this.renderedHeaders.get(entry.id);
+        if (!el) {
+          el = this.spacer.createDiv({ cls: 'lynx-group-header', text: entry.label });
+          this.renderedHeaders.set(entry.id, el);
+        }
+        el.style.top = `${entry.top}px`;
+        el.toggleClass('is-first', entry.top === 0);
+        continue;
+      }
+      const path = entry.file.path;
+      const i = entry.fileIndex;
       let el = this.rendered.get(path);
       if (!el) {
-        el = this.createRow(this.items[i]);
+        el = this.createRow(entry.file);
         this.rendered.set(path, el);
       }
-      el.style.top = `${i * h}px`;
+      el.style.top = `${entry.top}px`;
       el.lynxIndex = i;
       el.toggleClass('is-active', lit.has(path));
-      el.toggleClass('is-before-active', lit.has(this.paths[i + 1]));
+      el.toggleClass('is-last-in-group', entry.lastInGroup);
+      el.toggleClass('is-before-active', !entry.lastInGroup && lit.has(this.paths[i + 1]));
     }
   }
 
@@ -3459,7 +3567,7 @@ class LynxView extends ItemView {
   ensureVisible(i) {
     const h = this.geo.rowH;
     const sc = this.listScroll;
-    const top = i * h + this.spacer.offsetTop; // offsetTop: the list's top inset
+    const top = (this.fileTops[i] ?? i * h) + this.spacer.offsetTop; // offsetTop: the list's top inset
     const view = sc.clientHeight - this.room; // the bottom of the list may be under the vault bar
     if (top < sc.scrollTop) sc.scrollTop = top - this.spacer.offsetTop;
     else if (top + h > sc.scrollTop + view) sc.scrollTop = top + h - view;
@@ -3688,6 +3796,7 @@ class LynxSettingTab extends PluginSettingTab {
         items: [
           dropdown('Density', 'density', DENSITY_OPTIONS),
           dropdown('Sort', 'sortOrder', SORT_OPTIONS),
+          toggle('Group by date', 'groupByDate'),
         ],
       },
       {

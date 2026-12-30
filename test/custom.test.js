@@ -10,6 +10,8 @@ const {
   recordRecent,
   pinnedFirst,
   dedupeNestedTags,
+  dateGroupLabel,
+  buildListLayout,
 } = require('./load');
 
 test('sortFoldersWithOrder falls back to alphabetical when no custom order exists', () => {
@@ -87,4 +89,66 @@ test('dedupeNestedTags drops child tags covered by a selected parent tag', () =>
     dedupeNestedTags(['work', 'work/2026', 'work/2026/q1', 'workshop', 'personal']),
     ['work', 'workshop', 'personal'],
   );
+});
+
+test('dateGroupLabel buckets timestamps into Today, Yesterday, 7/30 days, month, and year', () => {
+  const now = new Date(2026, 11, 29, 15, 0, 0); // Dec 29, 2026 3pm
+  const DAY = 86400000;
+  const startOfToday = new Date(2026, 11, 29, 0, 0, 0).getTime();
+
+  assert.equal(dateGroupLabel(startOfToday + 3600000, now), 'Today');
+  assert.equal(dateGroupLabel(startOfToday - 1000, now), 'Yesterday');
+  assert.equal(dateGroupLabel(startOfToday - 4 * DAY, now), 'Previous 7 Days');
+  assert.equal(dateGroupLabel(startOfToday - 15 * DAY, now), 'Previous 30 Days');
+  assert.equal(dateGroupLabel(new Date(2026, 9, 10).getTime(), now), 'October');
+  assert.equal(dateGroupLabel(new Date(2025, 5, 1).getTime(), now), '2025');
+});
+
+test('buildListLayout inserts Pinned and date headers with exact virtualized coordinates', () => {
+  const now = new Date(2026, 11, 29, 15, 0, 0);
+  const startOfToday = new Date(2026, 11, 29, 0, 0, 0).getTime();
+  const DAY = 86400000;
+  const files = [
+    { path: 'pin.md', stat: { mtime: startOfToday - 10 * DAY, ctime: startOfToday - 10 * DAY } },
+    { path: 'today.md', stat: { mtime: startOfToday + 1000, ctime: startOfToday + 1000 } },
+    { path: 'yest.md', stat: { mtime: startOfToday - 1000, ctime: startOfToday - 1000 } },
+  ];
+
+  const layout = buildListLayout(files, {
+    pinnedSet: new Set(['pin.md']),
+    groupByDate: true,
+    sortOrder: 'modified-desc',
+    selectionType: 'folder',
+    rowH: 60,
+    groupH: 32,
+    now,
+  });
+
+  assert.deepEqual(
+    layout.entries.map((e) => (e.type === 'header' ? `H:${e.label}@${e.top}` : `F:${e.file.path}@${e.top}:${e.lastInGroup}`)),
+    [
+      'H:Pinned@0',
+      'F:pin.md@32:true',
+      'H:Today@92',
+      'F:today.md@124:true',
+      'H:Yesterday@184',
+      'F:yest.md@216:false',
+    ],
+  );
+  assert.deepEqual(layout.fileTops, [32, 124, 216]);
+  assert.equal(layout.totalH, 276);
+
+  // Disabled or Recent/Starred omits group headers completely.
+  const flat = buildListLayout(files, {
+    pinnedSet: new Set(['pin.md']),
+    groupByDate: false,
+    sortOrder: 'modified-desc',
+    selectionType: 'folder',
+    rowH: 60,
+    groupH: 32,
+    now,
+  });
+  assert.equal(flat.entries.every((e) => e.type === 'file'), true);
+  assert.deepEqual(flat.fileTops, [0, 60, 120]);
+  assert.equal(flat.totalH, 180);
 });

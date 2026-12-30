@@ -29,6 +29,7 @@ const NAMES = [
   'tagNameError', 'folderNameError', 'newFolderPath', 'parseQuery', 'searchNotes', 'snippetAround', 'isHiddenPath', 'LynxView',
   'NoteStrips', 'TagPicker', 'TagIndex', 'PropertyIndex', 'propertyValues', 'renameKey', 'propertyCss', 'setProperty', 'addPropertyTo',
   'sortFoldersWithOrder', 'reorderNames', 'remapFolderOrder', 'pruneFolderOrder', 'recordRecent', 'pinnedFirst', 'dedupeNestedTags',
+  'dateGroupLabel', 'buildListLayout',
 ];
 
 const file = path.join(__dirname, '..', 'main.js');

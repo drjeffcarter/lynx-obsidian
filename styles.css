@@ -282,6 +282,26 @@ body:not(.is-mobile) .lynx-list-header {
   font-size: var(--font-ui-small);
 }
 
+.lynx-group-header {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--lynx-group-h);
+  padding: 10px 20px 4px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  color: var(--text-muted);
+  user-select: none;
+  pointer-events: none;
+}
+
+.lynx-group-header.is-first {
+  padding-top: 2px;
+}
+
 .lynx-row {
   position: absolute;
   left: 0;
@@ -352,11 +372,12 @@ body:not(.is-mobile) .lynx-list-header {
   font-weight: normal;
 }
 
-/* Hide the separators above and below the selected or hovered row */
+/* Hide the separators above and below the selected or hovered row, and before group headers */
 .lynx-row.is-active .lynx-row-inner::after,
 .lynx-row.is-before-active .lynx-row-inner::after,
 .lynx-row.is-hover .lynx-row-inner::after,
-.lynx-row.is-before-hover .lynx-row-inner::after {
+.lynx-row.is-before-hover .lynx-row-inner::after,
+.lynx-row.is-last-in-group .lynx-row-inner::after {
   border-color: transparent;
 }
 
