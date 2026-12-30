@@ -1,108 +1,32 @@
-# Lynx
+# Vellum
 
-![Lynx in Obsidian: the sidebar of folders, tags and properties, the notes list, and a note with its tags and its property and link counts above the title](images/hero.webp)
+A calm, lean two-pane navigator for Obsidian—inspired by Bear Notes, Apple Notes, and Craft. Customized fork of [Lynx](https://github.com/wockerwalker/lynx-obsidian) by Alex Walker (MIT License).
 
-A lean two-pane navigator for Obsidian, inspired by the best of Bear and Apple Notes. Folders, tags and properties on one side, a clean list of notes on the other. Works on desktop and mobile.
+## Highlights
 
-- **If you love Bear:** nested tags with their own icons, in a sidebar built for browsing them.
-- **If you love Apple Notes:** a familiar list with titles, previews and thumbnails.
-- **If you love Obsidian:** the full power of properties and links, within easier reach.
+- **Starred & Recent sections**: Collapsible **Starred** (drag to rearrange) and **Recent** (last 5 opened notes) sections directly below Search. Star/unstar notes via context menus, drag-and-drop onto Starred, or the **Vellum: Toggle star on active file** command.
+- **Manual folder sorting**: Drag and drop folders to reorder them among siblings (plus **Move up** / **Move down** and **Reset folder order** in the folder menu).
+- **Draggable pinned notes**: Pin notes to the top of any list and drag to rearrange them in your preferred order.
+- **Date grouping headers**: Automatically groups notes under **Pinned**, **Today**, **Yesterday**, **Previous 7 Days**, **Previous 30 Days**, **Month**, and **Year** when sorted by Modified or Created date (toggleable under **Settings → Vellum → Notes List**).
+- **Editor header**: Shows a star icon in front of `+ Add tag` when the active note is starred, along with subtle tags, links/backlinks, and properties controls.
+- **Multi-tag bulk delete**: Use `Cmd/Ctrl`-click or `Shift`-click to select multiple tags in the Tags tree, then right-click to delete them together.
+- **Clean two-pane styling**: Notes list matches your editor background color (`--background-primary`) with Comfortable, Cozy, and Compact densities.
 
-## Lynx vs Notebook Navigator
+## Local Installation
 
-Wondering how this differs from Notebook Navigator? Lynx sets itself apart in 3 ways:
+Clone this repository into your vault's plugins folder as `vellum`:
 
-1. **Refinement:** Lynx is opinionated about simplicity and polish. NN eschews those things for infinite flexibility.
-2. **Noise:** NN doesn't touch the editor. Lynx streamlines it with a quiet line for tags, properties and links.
-3. **Performance:** Lynx clocks in at under 3% of the size of NN, and is far faster as a result.
+```bash
+git clone https://github.com/drjeffcarter/lynx-obsidian.git "/path/to/your/vault/.obsidian/plugins/vellum"
+```
 
-## Features
+Then open **Settings → Community plugins**, reload plugins, and enable **Vellum**.
 
-### Navigation
+## Development
 
-Folders, tags and properties in one sidebar.
+Vellum has no build step—Obsidian loads `main.js`, `manifest.json`, and `styles.css` directly.
 
-- Browse nested folders and tags, with support for folder notes.
-- Turn on **Properties** to browse notes by property and value.
-- Create notes directly within a folder or tag.
-- Hide any folder, tag or property you don't need to see.
-
-### Notes list
-
-Rich previews in rows of uniform height.
-
-- Title, preview text and an image thumbnail.
-- Inline tag and property previews.
-- Three densities: Comfortable, Cozy and Compact.
-- Sort by modified date, created date or title, and pin notes to the top.
-
-### Editor
-
-Tags, properties and links, streamlined into one quiet line above the title.
-
-- Add a tag from the **+** button.
-- Open the property count to see and edit properties.
-- Open the link count to jump to linked or backlinked notes.
-
-### Search
-
-Search that just works. Find notes by title or text. `"quotes"` search for an exact phrase. Title matches come first.
-
-If the [Omnisearch](https://github.com/scambier/obsidian-omnisearch) plugin is enabled, Lynx uses it for search, including its ranking and fuzzy matching.
-
-### Tools
-
-Organize your notes right from the sidebar.
-
-- **Rename** folders, tags and properties. Tag and property renames update every note that uses them.
-- **Nest** a tag by dragging it onto another.
-- **Iconize** any folder, tag or property.
-- **Delete** tags across notes.
-- **Drag** notes onto folders, tags or properties to quickly organize files and update frontmatter.
-
-### Light and dark
-
-Lynx follows your Obsidian theme and color scheme.
-
-### Fewer distractions
-
-For a calmer window, Lynx can hide Obsidian's vault switcher, status bar, tab bar, scrollbars and, on desktop, the breadcrumb above a note. Turn off any of them under **Interface** in Lynx's settings.
-
-## Commands
-
-| Command | What it does |
-| --- | --- |
-| Open | Show the Lynx view |
-| Search notes | Search by title or text |
-| Reveal active file | Show the current file in its folder |
-
-No hotkeys are set by default. You can add your own under **Settings → Hotkeys**.
-
-## Settings
-
-- **Navigation:** show or hide Search, Folders, Tags and Properties.
-- **Notes list:** density and sort order.
-- **Editor:** choose how tags and properties appear, and show or hide links.
-- **Interface:** show or hide the vault switcher, status bar, tab bar, breadcrumb and scrollbars.
-- **Advanced:** hidden folders, tags and properties. It appears once you've hidden something.
-
-## What Lynx changes in your notes
-
-Lynx only edits notes when you ask it to:
-
-- **Adding a tag** writes it to the note's `tags` property.
-- **Removing a tag** from a note takes it out of that property.
-- **Renaming a tag** updates it in properties and in the text, including nested tags. Renaming to an existing tag merges the two.
-- **Renaming a property** updates its name in every note that has it.
-- **Editing properties** above the title saves them as Obsidian normally does.
-- **Deleting a tag** removes it from properties. Where it is written in the text, the word stays and only the `#` is removed.
-
-Tag edits and property renames keep your notes' place in date sorting.
-
-## Privacy
-
-Lynx collects no data and needs no account. If a note embeds an image from the web, Lynx may load that image from its web address to show the thumbnail. The Cozy and Compact densities show no thumbnails.
-
----
-
-Lynx is an independent plugin and is not affiliated with Bear, Apple, Obsidian or Notebook Navigator.
+```bash
+npm install
+npm run check
+```

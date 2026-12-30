@@ -1,7 +1,7 @@
 {
-  "name": "lynx",
+  "name": "vellum",
   "private": true,
-  "description": "Dev tooling only. Lynx ships main.js, manifest.json and styles.css, with no dependencies.",
+  "description": "Dev tooling only. Vellum ships main.js, manifest.json and styles.css, with no dependencies.",
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "lint": "eslint .",

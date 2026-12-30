@@ -1,8 +1,7 @@
 'use strict';
 
 /*
- * Lynx — a lean two-pane navigator for Obsidian.
- * Folders above tags on the left; uniform-height note rows on the right.
+ * Vellum — a calm two-pane navigator for Obsidian (forked from Lynx).
  * Plain JS, no build step: Obsidian loads this file directly.
  */
 
@@ -16,8 +15,8 @@ const {
 // Configuration
 // ======================================================================
 
-const VIEW_TYPE = 'lynx-view';
-const VIEW_ICON = 'cat';
+const VIEW_TYPE = 'vellum-view';
+const VIEW_ICON = 'feather';
 const FOLDER_ICON = 'folder';
 const DEFAULT_TAG_ICON = 'tag';
 const DRAG_MIME = 'application/x-lynx-path';
@@ -186,7 +185,7 @@ function addMenuItem(menu, title, icon, onClick) {
 
 /** Log an error and tell the user briefly. */
 function reportError(message, err) {
-  console.error(`Lynx: ${message}`, err);
+  console.error(`Vellum: ${message}`, err);
   new Notice(`${message}: ${err?.message ?? err}`);
 }
 
@@ -1011,7 +1010,7 @@ class ThumbnailCache {
  * as they scroll into view, so opening it stays quick. When the tag or folder has a
  * custom icon, a button resets it to the default.
  */
-const HOVER_SOURCE = 'lynx';
+const HOVER_SOURCE = 'vellum';
 
 class IconPicker extends Modal {
   constructor(app, current, onPick) {
@@ -1776,7 +1775,7 @@ class NoteStrips {
 
   tagMenu(e, file, tag) {
     const menu = new Menu();
-    addMenuItem(menu, 'Show in Lynx', VIEW_ICON, () => this.revealTag(tag));
+    addMenuItem(menu, 'Show in Vellum', VIEW_ICON, () => this.revealTag(tag));
     if (hasFrontmatterTag(this.app, file, tag)) {
       addMenuItem(menu, 'Remove from note', 'x', () => removeFrontmatterTag(this.app, file, tag));
     }
@@ -1835,7 +1834,7 @@ class LynxView extends ItemView {
 
   get s() { return this.plugin.settings; }
   getViewType() { return VIEW_TYPE; }
-  getDisplayText() { return 'Lynx'; }
+  getDisplayText() { return 'Vellum'; }
   getIcon() { return VIEW_ICON; }
 
   // ---------------- lifecycle ----------------
@@ -2604,8 +2603,8 @@ class LynxView extends ItemView {
   confirmHide(label, what, setting, key) {
     new ConfirmModal(this.app, {
       title: `Hide “${label}”?`,
-      text: `Lynx will stop showing ${what} in the sidebar and on note rows. `
-        + 'Your notes don’t change. To show it again, remove it under Settings → Lynx → Advanced.',
+      text: `Vellum will stop showing ${what} in the sidebar and on note rows. `
+        + 'Your notes don’t change. To show it again, remove it under Settings → Vellum → Advanced.',
       action: 'Hide',
       onConfirm: () => {
         this.s[setting].push(key);
@@ -2664,7 +2663,7 @@ class LynxView extends ItemView {
   revealTag(key) {
     const node = this.index.tagMap.get(key);
     if (!node) return;
-    if (this.isTagHidden(key)) { new Notice(`#${node.path} is hidden in Lynx.`); return; }
+    if (this.isTagHidden(key)) { new Notice(`#${node.path} is hidden in Vellum.`); return; }
     if (!this.s.showNavTags) { this.s.showNavTags = true; this.plugin.saveSoon(); }
     if (!this.s.expandedProperties.includes('tags')) {
       this.s.expandedProperties.push('tags');
@@ -2723,7 +2722,7 @@ class LynxView extends ItemView {
         }
         changed++;
       } catch (err) {
-        console.error(`Lynx: failed to update tags in ${file.path}`, err);
+        console.error(`Vellum: failed to update tags in ${file.path}`, err);
         failed++;
       }
     }
@@ -2790,7 +2789,7 @@ class LynxView extends ItemView {
         }
         changed++;
       } catch (err) {
-        console.error(`Lynx: failed to update tags in ${file.path}`, err);
+        console.error(`Vellum: failed to update tags in ${file.path}`, err);
         failed++;
       }
     }
@@ -2809,8 +2808,8 @@ class LynxView extends ItemView {
   confirmHideFolder(folder) {
     new ConfirmModal(this.app, {
       title: `Hide “${folder.name}”?`,
-      text: 'Lynx will stop showing this folder, its subfolders and their notes, including in tags and search. '
-        + 'Nothing is deleted. To show it again, remove it under Settings → Lynx → Advanced.',
+      text: 'Vellum will stop showing this folder, its subfolders and their notes, including in tags and search. '
+        + 'Nothing is deleted. To show it again, remove it under Settings → Vellum → Advanced.',
       action: 'Hide',
       onConfirm: () => {
         this.s.hiddenFolders.push(folder.path);
@@ -2900,7 +2899,7 @@ class LynxView extends ItemView {
         if (renamed) changed++; else skipped++;
       } catch (err) {
         skipped++;
-        console.error(`Lynx: failed to rename a property in ${file.path}`, err);
+        console.error(`Vellum: failed to rename a property in ${file.path}`, err);
       }
     }
 
@@ -3037,7 +3036,7 @@ class LynxView extends ItemView {
     const merge = this.index.tagMap.has(newPath.toLowerCase());
     new ConfirmModal(this.app, {
       title: `Move #${tag.path} into #${parent.path}?`,
-      text: `Lynx will rename it to #${newPath} in every note that uses it, nested tags included.`
+      text: `Vellum will rename it to #${newPath} in every note that uses it, nested tags included.`
         + (merge ? ` #${newPath} already exists, so the two will be merged.` : ''),
       action: 'Move',
       onConfirm: () => {
@@ -3885,7 +3884,7 @@ module.exports = class LynxPlugin extends Plugin {
 
     this.registerView(VIEW_TYPE, (leaf) => new LynxView(leaf, this));
     // Lets the core Page Preview plugin show note previews when hovering list rows.
-    this.registerHoverLinkSource(HOVER_SOURCE, { display: 'Lynx', defaultMod: true });
+    this.registerHoverLinkSource(HOVER_SOURCE, { display: 'Vellum', defaultMod: true });
     this.settingTab = new LynxSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
 

@@ -1,9 +1,9 @@
 {
-  "id": "lynx",
-  "name": "Lynx",
-  "version": "0.1.10",
+  "id": "vellum",
+  "name": "Vellum",
+  "version": "0.2.0",
   "minAppVersion": "1.13.1",
-  "description": "A lean two-pane navigator: folders above tags, uniform note rows, tag icons, drag notes onto tags or folders.",
-  "author": "Alex Walker",
+  "description": "A calm two-pane navigator for Obsidian with Starred & Recent sections, manual folder sorting, draggable pinned notes, and date grouping.",
+  "author": "Jeff Carter (forked from Lynx by Alex Walker)",
   "isDesktopOnly": false
 }
