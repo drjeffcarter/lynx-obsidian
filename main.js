@@ -59,6 +59,7 @@ const DEFAULT_SETTINGS = {
   showFolders: true,
   showNavTags: true,
   showProperties: false,
+  showCopilot: true,
   hiddenTags: [],        // lowercased tag paths Lynx doesn't show, nested tags included
   hiddenProperties: [],  // lowercased property names Lynx doesn't show
   // Notes list
@@ -881,6 +882,17 @@ function buildListLayout(files, {
     y += rowH;
   }
   return { entries, totalH: y, fileTops };
+}
+
+/** Filter a list of files by a live query (matches title or cached preview; supports "quoted phrases"). */
+function filterFilesByQuery(files, query, previewCache) {
+  const terms = parseQuery(query || '');
+  if (!terms.length) return files;
+  return files.filter((file) => {
+    const title = (file.basename || '').toLowerCase();
+    const preview = (previewCache?.get(file.path)?.text || '').toLowerCase();
+    return terms.every((t) => title.includes(t) || preview.includes(t));
+  });
 }
 
 // ======================================================================
@@ -1815,6 +1827,8 @@ class LynxView extends ItemView {
     this.fileTops = [];            // top px of each file row, parallel to items
     this.dirty = new Set();        // paths whose rows must be rebuilt
     this.previewCache = new Map(); // path -> {mtime, text}, least recently used first
+    this.filterQuery = '';         // live filter text for the current notes list
+    this.filterOpen = false;       // whether the inline filter bar is shown
     this.activePath = null;        // the open note
     this.activeNavNote = null;     // { section: 'starred'|'recent', path } when a Starred/Recent note was clicked
     this.picked = new Set();       // multi-selection (paths); empty = just the open note
@@ -1847,6 +1861,8 @@ class LynxView extends ItemView {
     // Side by side when there's room; otherwise one pane at a time, sliding
     // between them (see updateLayout). The pieces for both layouts always exist.
     this.navEl = root.createDiv('lynx-nav');
+    this.navScroll = this.navEl.createDiv('lynx-nav-scroll');
+    this.copilotBar = this.buildCopilotBar(this.navEl);
     this.setupDivider(root.createDiv('lynx-divider'));
 
     const list = root.createDiv('lynx-list');
@@ -1857,10 +1873,18 @@ class LynxView extends ItemView {
     this.headerTitle = heading.createDiv('lynx-list-title');
     this.registerDomEvent(heading, 'click', () => this.showPane('nav'));
     this.setupSwipeBack(list);
-    const newBtn = header.createDiv({ cls: 'clickable-icon', attr: { 'aria-label': 'New note' } });
+    const actions = header.createDiv('lynx-list-actions');
+    this.filterBtn = actions.createDiv({ cls: 'clickable-icon lynx-filter-toggle', attr: { 'aria-label': 'Filter notes' } });
+    setIcon(this.filterBtn, 'list-filter');
+    this.registerDomEvent(this.filterBtn, 'click', () => this.toggleFilterBar());
+    const sortBtn = actions.createDiv({ cls: 'clickable-icon', attr: { 'aria-label': 'Sort notes' } });
+    setIcon(sortBtn, 'arrow-up-down');
+    this.registerDomEvent(sortBtn, 'click', (e) => this.sortMenu(e));
+    const newBtn = actions.createDiv({ cls: 'clickable-icon', attr: { 'aria-label': 'New note' } });
     setIcon(newBtn, 'square-pen');
     this.registerDomEvent(newBtn, 'click', () => this.createNote());
 
+    this.filterBar = this.buildFilterBar(list);
     this.listScroll = list.createDiv({ cls: 'lynx-list-scroll', attr: { tabindex: '0' } });
     this.spacer = this.listScroll.createDiv('lynx-list-spacer');
     this.emptyEl = this.listScroll.createDiv('lynx-empty');
@@ -2072,6 +2096,7 @@ class LynxView extends ItemView {
     if (JSON.stringify(sel) !== JSON.stringify(this.s.selection)) {
       this.s.selection = sel;
       this.picked.clear();
+      this.clearFilter(false);
       this.plugin.saveSoon();
       this.listScroll.scrollTop = 0;
       this.renderNav();
@@ -2193,10 +2218,11 @@ class LynxView extends ItemView {
   }
 
   renderNav() {
-    const el = this.navEl;
+    const el = this.navScroll;
     const scroll = el.scrollTop;
     el.empty();
     const { s } = this;
+    this.copilotBar?.toggle(!!s.showCopilot);
     const sel = s.selection;
     const navNote = this.activeNavNote;
     const visibleTagKeys = [];
@@ -2310,14 +2336,15 @@ class LynxView extends ItemView {
         const subs = this.sortedFolders(root);
         const expanded = !s.vaultCollapsed;
         const item = this.navItem(el, {
-          depth: 0, label: this.app.vault.getName(), icon: folderIcon(null, subs.length > 0, expanded),
-          hasChildren: subs.length > 0, expanded,
+          depth: 0, label: this.app.vault.getName(), icon: s.folderIcons[''] || 'vault',
+          hasChildren: subs.length > 0, expanded, chevron: subs.length > 0,
           selected: !navNote && !this.pickedTags.size && sel?.type === 'all',
           onToggle: () => { s.vaultCollapsed = !s.vaultCollapsed; this.plugin.saveSoon(); this.renderNav(); },
           onSelect: () => this.select({ type: 'all' }),
           onMenu: (e) => this.showFileMenu(e, root, (menu) => {
             addMenuItem(menu, 'New note', 'square-pen', () => this.createNote(root));
             addMenuItem(menu, 'New folder', 'folder-plus', () => this.promptNewFolder(root));
+            addMenuItem(menu, 'Icon…', 'image', () => this.pickIcon('folderIcons', ''));
             if (this.s.folderOrder['']?.length) {
               addMenuItem(menu, 'Reset folder order', 'arrow-up-down', () => this.resetFolderOrder(root));
             }
@@ -2429,9 +2456,42 @@ class LynxView extends ItemView {
     return item;
   }
 
+  /** Bottom-pinned prompt bar in the left nav that sends prompts directly to Obsidian Copilot. */
+  buildCopilotBar(parent) {
+    const bar = parent.createDiv('lynx-copilot-bar');
+    const box = bar.createDiv('lynx-copilot-box');
+    const iconBtn = box.createDiv({ cls: 'clickable-icon lynx-copilot-icon', attr: { 'aria-label': 'Open Copilot' } });
+    setIcon(iconBtn, 'sparkles');
+    const input = box.createEl('input', {
+      cls: 'lynx-copilot-input',
+      attr: { type: 'text', placeholder: 'Ask Copilot…', 'aria-label': 'Ask Copilot' },
+    });
+    const sendBtn = box.createDiv({ cls: 'clickable-icon lynx-copilot-send', attr: { 'aria-label': 'Send to Copilot' } });
+    setIcon(sendBtn, 'arrow-up');
+
+    const submit = async () => {
+      const prompt = input.value.trim();
+      const ok = await this.plugin.sendToCopilot(prompt);
+      if (ok && prompt) input.value = '';
+    };
+    this.registerDomEvent(iconBtn, 'click', () => { void this.plugin.sendToCopilot(''); });
+    this.registerDomEvent(sendBtn, 'click', () => { void submit(); });
+    this.registerDomEvent(input, 'keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        void submit();
+      } else if (e.key === 'Escape') {
+        input.value = '';
+        input.blur();
+      }
+    });
+    bar.toggle(!!this.s.showCopilot);
+    return bar;
+  }
+
   /** Run a parent's toggle (which redraws the nav), sliding its nested items open or closed. */
   animateToggle(item, toggle) {
-    const el = this.navEl;
+    const el = this.navScroll;
     // Rows still sliding closed are already gone from the tree, so they don't count.
     const rows = () => Array.from(el.querySelectorAll('.lynx-nav-item')).filter((r) => !r.closest('.is-closing'));
     const nested = (all, i) => {
@@ -3168,6 +3228,103 @@ class LynxView extends ItemView {
 
   // ---------------- note list ----------------
 
+  /** Inline live-filter bar shown below the notes list header when toggled open. */
+  buildFilterBar(parent) {
+    const bar = parent.createDiv('lynx-filter-bar');
+    const box = bar.createDiv('lynx-filter-box');
+    const icon = box.createSpan('lynx-filter-icon');
+    setIcon(icon, 'search');
+    const input = box.createEl('input', {
+      cls: 'lynx-filter-input',
+      attr: { type: 'text', placeholder: 'Filter notes…', 'aria-label': 'Filter notes' },
+    });
+    const clearBtn = box.createDiv({ cls: 'clickable-icon lynx-filter-clear', attr: { 'aria-label': 'Clear filter' } });
+    setIcon(clearBtn, 'x');
+    clearBtn.toggle(false);
+
+    this.filterInput = input;
+    this.filterClearBtn = clearBtn;
+
+    this.registerDomEvent(input, 'input', () => {
+      this.filterQuery = input.value;
+      clearBtn.toggle(!!this.filterQuery);
+      this.filterBtn?.toggleClass('is-active', !!this.filterQuery.trim());
+      this.listScroll.scrollTop = 0;
+      this.refreshList(false);
+    });
+    this.registerDomEvent(input, 'keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.clearFilter(true);
+        this.toggleFilterBar(false);
+      } else if (e.key === 'ArrowDown' && this.items.length) {
+        e.preventDefault();
+        this.listScroll.focus();
+      }
+    });
+    this.registerDomEvent(clearBtn, 'click', () => {
+      this.clearFilter(true);
+      input.focus();
+    });
+    bar.toggle(false);
+    return bar;
+  }
+
+  toggleFilterBar(force) {
+    const open = typeof force === 'boolean' ? force : !this.filterOpen;
+    this.filterOpen = open;
+    this.filterBar?.toggle(open);
+    this.filterBtn?.toggleClass('is-open', open);
+    if (open) {
+      this.filterInput?.focus();
+      this.filterInput?.select();
+    } else if (this.filterQuery) {
+      this.clearFilter(true);
+    }
+  }
+
+  clearFilter(refresh = true) {
+    if (!this.filterQuery && !this.filterInput?.value) return;
+    this.filterQuery = '';
+    if (this.filterInput) this.filterInput.value = '';
+    this.filterClearBtn?.toggle(false);
+    this.filterBtn?.removeClass('is-active');
+    if (refresh) this.refreshList(false);
+  }
+
+  /** Quick Sort, Date Grouping, and Density menu right in the notes list header. */
+  sortMenu(e) {
+    const menu = new Menu();
+    for (const [key, label] of Object.entries(SORT_OPTIONS)) {
+      menu.addItem((item) => item
+        .setTitle(label)
+        .setChecked(this.s.sortOrder === key)
+        .onClick(() => {
+          this.s.sortOrder = key;
+          this.plugin.applySettings({ refreshTab: true });
+        }));
+    }
+    menu.addSeparator();
+    menu.addItem((item) => item
+      .setTitle('Group by date')
+      .setChecked(!!this.s.groupByDate)
+      .onClick(() => {
+        this.s.groupByDate = !this.s.groupByDate;
+        this.plugin.applySettings({ refreshTab: true });
+      }));
+    menu.addSeparator();
+    for (const [key, label] of Object.entries(DENSITY_OPTIONS)) {
+      menu.addItem((item) => item
+        .setTitle(label)
+        .setChecked(this.s.density === key)
+        .onClick(() => {
+          this.s.density = key;
+          this.plugin.applySettings({ refreshTab: true });
+        }));
+    }
+    menu.showAtMouseEvent(e);
+  }
+
   applyGeometry() {
     this.geo = rowGeometry(this.s);
     this.contentEl.toggleClass('lynx-compact', this.s.density === 'compact');
@@ -3187,7 +3344,9 @@ class LynxView extends ItemView {
     this.applyGeometry();
     // Keyboard and range selection follow the order on screen (pins move rows, except in Recent).
     const computed = this.computeItems();
-    this.items = this.s.selection?.type === 'recent' ? computed : pinnedFirst(computed, this.s.pinned);
+    const ordered = this.s.selection?.type === 'recent' ? computed : pinnedFirst(computed, this.s.pinned);
+    const hasFilter = !!this.filterQuery.trim();
+    this.items = hasFilter ? filterFilesByQuery(ordered, this.filterQuery, this.previewCache) : ordered;
     this.paths = this.items.map((f) => f.path);
     this.indexOf = new Map(this.paths.map((p, i) => [p, i]));
     for (const p of this.picked) if (!this.indexOf.has(p)) this.picked.delete(p);
@@ -3212,7 +3371,7 @@ class LynxView extends ItemView {
     this.dirty.clear();
 
     this.spacer.style.height = `${layout.totalH}px`;
-    this.emptyEl.setText(this.items.length ? '' : 'No notes');
+    this.emptyEl.setText(this.items.length ? '' : hasFilter ? 'No matching notes' : 'No notes');
     this.emptyEl.toggle(this.items.length === 0);
     this.renderRows();
   }
@@ -3787,6 +3946,7 @@ class LynxSettingTab extends PluginSettingTab {
           toggle('Folders', 'showFolders'),
           toggle('Tags', 'showNavTags'),
           toggle('Properties', 'showProperties'),
+          toggle('Copilot', 'showCopilot'),
         ],
       },
       {
@@ -3890,7 +4050,13 @@ module.exports = class LynxPlugin extends Plugin {
 
     this.registerEvent(this.app.workspace.on('file-open', (file) => this.recordRecentFile(file)));
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
-      if (file instanceof TFile) this.addStarMenuItem(menu, [file]);
+      if (!(file instanceof TFile)) return;
+      this.addStarMenuItem(menu, [file]);
+      if (this.getCopilotPlugin()) {
+        addMenuItem(menu, 'Ask Copilot about this note', 'sparkles', () => {
+          void this.sendToCopilot('', file);
+        });
+      }
     }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => this.syncPathsOnRename(file, oldPath)));
     this.registerEvent(this.app.vault.on('delete', (file) => this.syncPathsOnDelete(file)));
@@ -3918,6 +4084,61 @@ module.exports = class LynxPlugin extends Plugin {
         return true;
       },
     });
+  }
+
+  /** Locate the installed & enabled Obsidian Copilot plugin instance. */
+  getCopilotPlugin() {
+    return this.app.plugins?.getPlugin?.('copilot') ?? this.app.plugins?.plugins?.copilot ?? null;
+  }
+
+  /** Open Copilot Agent Chat and optionally attach a file and/or send a prompt directly to the agent. */
+  async sendToCopilot(prompt, contextFile = null) {
+    const text = (prompt || '').trim();
+    const copilot = this.getCopilotPlugin();
+    if (!copilot) {
+      new Notice('Copilot plugin is not enabled. Enable Copilot under Settings → Community plugins.');
+      return false;
+    }
+
+    if (typeof copilot.activateAgentView === 'function') {
+      await copilot.activateAgentView();
+    } else if (typeof copilot.activateView === 'function') {
+      await copilot.activateView();
+    } else {
+      this.app.commands?.executeCommandById?.('copilot:open-agent-chat-window')
+        || this.app.commands?.executeCommandById?.('copilot:open-copilot-chat-window');
+    }
+
+    const manager = copilot.agentSessionManager;
+    if (contextFile && typeof manager?.addContextNoteToActiveChat === 'function') {
+      try { await manager.addContextNoteToActiveChat(contextFile); } catch { /* best-effort */ }
+    }
+    if (!text) return true;
+
+    if (typeof manager?.getOrCreateActiveSession === 'function') {
+      try {
+        const session = await manager.getOrCreateActiveSession();
+        if (typeof session?.backend?.sendMessage === 'function') {
+          session.backend.sendMessage(text);
+          return true;
+        }
+      } catch (err) {
+        console.error('Vellum: failed to send directly to Copilot agent session', err);
+      }
+    }
+
+    if (typeof manager?.createGlobalSessionWithDraft === 'function') {
+      try {
+        await manager.createGlobalSessionWithDraft(text);
+        return true;
+      } catch (err) {
+        console.error('Vellum: failed to create Copilot draft session', err);
+      }
+    }
+
+    try { await navigator.clipboard.writeText(text); } catch { /* ignore */ }
+    new Notice('Opened Copilot — prompt copied to clipboard.');
+    return true;
   }
 
   /** Add "Star" / "Unstar" to any file context menu in Obsidian or Lynx. */

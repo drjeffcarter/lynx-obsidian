@@ -12,6 +12,7 @@ const {
   dedupeNestedTags,
   dateGroupLabel,
   buildListLayout,
+  filterFilesByQuery,
 } = require('./load');
 
 test('sortFoldersWithOrder falls back to alphabetical when no custom order exists', () => {
@@ -151,4 +152,22 @@ test('buildListLayout inserts Pinned and date headers with exact virtualized coo
   assert.equal(flat.entries.every((e) => e.type === 'file'), true);
   assert.deepEqual(flat.fileTops, [0, 60, 120]);
   assert.equal(flat.totalH, 180);
+});
+
+test('filterFilesByQuery matches words and quoted phrases across titles and cached previews', () => {
+  const files = [
+    { path: 'a.md', basename: 'Credit Cards Summary' },
+    { path: 'b.md', basename: 'Monthly Budget' },
+    { path: 'c.md', basename: 'Trip Notes' },
+  ];
+  const previews = new Map([
+    ['b.md', { mtime: 1, text: 'Track credit card payments and rent' }],
+    ['c.md', { mtime: 1, text: 'Flights and hotel confirmation' }],
+  ]);
+
+  assert.deepEqual(filterFilesByQuery(files, '', previews).map((f) => f.path), ['a.md', 'b.md', 'c.md']);
+  assert.deepEqual(filterFilesByQuery(files, 'credit', previews).map((f) => f.path), ['a.md', 'b.md']);
+  assert.deepEqual(filterFilesByQuery(files, '"credit card" rent', previews).map((f) => f.path), ['b.md']);
+  assert.deepEqual(filterFilesByQuery(files, 'hotel', previews).map((f) => f.path), ['c.md']);
+  assert.deepEqual(filterFilesByQuery(files, 'nonexistent', previews).map((f) => f.path), []);
 });

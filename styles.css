@@ -61,9 +61,18 @@ body:not(.is-mobile) .mod-sidedock .lynx-view::before {
   --lynx-nav-indent: 14px;
   --lynx-nav-inset: 8px; /* space before a top-level icon */
   flex: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--lynx-line);
+  box-sizing: border-box;
+}
+
+.lynx-nav-scroll {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 8px 6px 16px;
-  border-right: 1px solid var(--lynx-line);
   box-sizing: border-box;
 }
 
@@ -198,12 +207,78 @@ body:not(.is-mobile) .mod-sidedock .lynx-view::before {
    this lines them up by eye with the note titles. */
 body:not(.is-mobile) .lynx-nav {
   --lynx-nav-inset: 11px;
+}
+
+body:not(.is-mobile) .lynx-nav-scroll {
   padding-left: 8px;
   padding-right: 8px;
 }
 
 body:not(.is-mobile) .lynx-nav-item {
   padding-right: 12px;
+}
+
+/* Bottom-pinned Copilot prompt bar in the left nav */
+.lynx-copilot-bar {
+  flex: none;
+  padding: 8px;
+  border-top: 1px solid var(--lynx-line);
+}
+
+.lynx-copilot-box {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 6px;
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  border: 1px solid var(--lynx-line);
+  transition: border-color 120ms ease;
+}
+
+.lynx-copilot-box:focus-within {
+  border-color: var(--interactive-accent);
+}
+
+.lynx-copilot-icon {
+  flex: none;
+  padding: 3px;
+  color: var(--text-accent);
+}
+
+.lynx-copilot-icon svg,
+.lynx-copilot-send svg {
+  width: 14px;
+  height: 14px;
+}
+
+.lynx-copilot-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 2px;
+  height: 24px;
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+}
+
+.lynx-copilot-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.lynx-copilot-send {
+  flex: none;
+  padding: 3px;
+  color: var(--text-muted);
+}
+
+@media (hover: hover) {
+  .lynx-copilot-send:hover {
+    color: var(--text-accent);
+  }
 }
 
 /* ---------- Right pane: note list ---------- */
@@ -260,6 +335,78 @@ body:not(.is-mobile) .lynx-list-header {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.lynx-list-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lynx-filter-toggle.is-open {
+  color: var(--text-normal);
+}
+
+.lynx-filter-toggle.is-active {
+  color: var(--text-accent);
+  --icon-color: var(--text-accent);
+}
+
+.lynx-filter-bar {
+  flex: none;
+  padding: 6px 12px 4px;
+}
+
+.lynx-filter-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 8px;
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  border: 1px solid transparent;
+  transition: border-color 120ms ease;
+}
+
+.lynx-filter-box:focus-within {
+  border-color: var(--interactive-accent);
+}
+
+.lynx-filter-icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  color: var(--text-faint);
+}
+
+.lynx-filter-icon svg,
+.lynx-filter-clear svg {
+  width: 14px;
+  height: 14px;
+}
+
+.lynx-filter-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 0;
+  height: 22px;
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+}
+
+.lynx-filter-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.lynx-filter-clear {
+  flex: none;
+  padding: 2px;
+  color: var(--text-faint);
 }
 
 .lynx-list-scroll {
@@ -642,6 +789,9 @@ body:not(.is-mobile) .lynx-list-header {
 
 .is-single-pane .lynx-nav {
   border-right: none;
+}
+
+.is-single-pane .lynx-nav-scroll {
   padding: 8px 10px 24px;
 }
 
@@ -767,7 +917,7 @@ body.is-translucent:not(.is-fullscreen) {
 
 /* Let the last rows scroll clear of Obsidian's floating mobile toolbar */
 .is-phone .lynx-list-scroll,
-.is-phone .lynx-nav {
+.is-phone .lynx-nav-scroll {
   padding-bottom: 96px;
 }
 
